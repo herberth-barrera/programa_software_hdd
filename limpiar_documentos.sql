@@ -7,6 +7,8 @@
 DELETE FROM archivo_partes;
 DELETE FROM archivos;
 DELETE FROM historial_cambios WHERE tipo = 'documento';
-UPDATE expediente SET entregado = 0, resubida = 0;
--- Solo después de la v5 (si ya existe la tabla de envíos en revisión), ejecuta también:
+UPDATE expediente SET entregado = 0;
+-- Solo si ya aplicaste migracion_v5.sql, ejecuta además estas dos líneas:
 -- DELETE FROM envios_documento;
+-- UPDATE expediente SET resubida = 0;
+-- (y borra a mano los archivos que haya dentro de la carpeta pendientes/ del servidor)
