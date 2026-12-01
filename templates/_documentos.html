@@ -12,9 +12,18 @@
     <div class="acciones">
       {% if u.es_pdf %}<button type="button" class="chico suave" data-ver="/archivos/{{ u.datos.id }}/ver" data-titulo="{{ g.nombre }} · v{{ u.datos.version }}"><svg class="ico"><use href="#i-eye"/></svg>Ver</button>{% endif %}
       <a class="boton chico suave" href="/archivos/{{ u.datos.id }}/descargar"><svg class="ico"><use href="#i-download"/></svg>Descargar</a>
-      {% if modo == 'empleado' %}<a class="boton chico suave" href="/mi/subir?documento={{ g.documento_id }}"><svg class="ico"><use href="#i-upload"/></svg>Nueva versión</a>{% endif %}
+      {% if modo == 'empleado' and g.puede_subir %}<a class="boton chico suave" href="/mi/subir?documento={{ g.documento_id }}"><svg class="ico"><use href="#i-upload"/></svg>Nueva versión</a>{% endif %}
+      {% if modo == 'rrhh' and not g.habilitada and not g.en_revision %}
+      <form method="POST" action="/empleados/{{ empleado.id }}/documentos/{{ g.documento_id }}/habilitar" class="inline"
+            onsubmit="return confirm('¿Habilitar que el empleado suba una nueva versión de {{ g.nombre }}? La versión aprobada seguirá vigente hasta que apruebes la nueva.');">
+        {{ campo_csrf() }}<button type="submit" class="chico suave"><svg class="ico"><use href="#i-upload"/></svg>Habilitar nueva subida</button>
+      </form>
+      {% endif %}
     </div>
   </header>
+  {% if g.habilitada and not g.en_revision %}<p class="aviso-doc ok">Nueva subida habilitada{% if modo == 'empleado' %}: ya puedes subir una versión nueva. La actual sigue vigente hasta que RRHH apruebe la nueva.{% else %}: el empleado puede subir una versión nueva. La actual sigue vigente hasta que la apruebes.{% endif %}</p>{% endif %}
+  {% if g.en_revision %}<p class="aviso-doc">Hay una versión nueva en revisión{% if modo == 'rrhh' %} (arriba, en "Por revisar"){% endif %}. La actual sigue vigente.</p>{% endif %}
+  {% if g.envio and g.envio.estado == 'rechazado' %}<p class="aviso-doc rechazo"><strong>Nueva versión rechazada</strong> ({{ g.envio.nombre_original }}): {{ g.envio.motivo }}</p>{% endif %}
   {% if g.versiones|length > 1 %}
   <details class="hist">
     <summary>Versiones anteriores ({{ g.versiones|length - 1 }})</summary>
@@ -41,7 +50,7 @@
 {% else %}
 <div class="card vacio-estado">
   <svg class="ico"><use href="#i-folder"/></svg>
-  <h3>Todavía no hay archivos subidos</h3>
-  <p class="ayuda">{% if modo == 'empleado' %}Sube tu primer documento para empezar el historial de versiones.{% else %}El empleado aún no ha subido documentos.{% endif %}</p>
+  <h3>Todavía no hay documentos aprobados</h3>
+  <p class="ayuda">{% if modo == 'empleado' %}Cuando RRHH apruebe tus documentos aparecerán aquí con su historial de versiones.{% else %}Aún no hay documentos aprobados.{% endif %}</p>
 </div>
 {% endfor %}

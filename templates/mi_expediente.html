@@ -20,19 +20,28 @@
   <div class="kpi"><div class="flexa"><span class="kpi-txt">Mi expediente digital</span><span class="kpi-num">{{ r.subidos }} de {{ r.total }}</span><progress class="azul" max="{{ r.total }}" value="{{ r.subidos }}"></progress></div></div>
   <div class="kpi"><span class="kpi-ico vigente"><svg class="ico"><use href="#i-check"/></svg></span><div><span class="kpi-num">{{ r.vigentes }}</span><span class="kpi-txt">Vigentes</span></div></div>
   <div class="kpi"><span class="kpi-ico vencido"><svg class="ico"><use href="#i-alert"/></svg></span><div><span class="kpi-num">{{ r.vencidos }}</span><span class="kpi-txt">Vencidos</span></div></div>
-  <div class="kpi"><span class="kpi-ico pendiente"><svg class="ico"><use href="#i-clock"/></svg></span><div><span class="kpi-num">{{ r.pendientes }}</span><span class="kpi-txt">Pendientes de subir</span></div></div>
+  <div class="kpi"><span class="kpi-ico pendiente"><svg class="ico"><use href="#i-clock"/></svg></span><div><span class="kpi-num">{{ r.en_revision }}</span><span class="kpi-txt">En revisión</span></div></div>
 </div>
 
-<h2>Historial por documento</h2>
+<h2>Mis documentos aprobados</h2>
 {% include "_documentos.html" %}
 
-{% if pendientes %}
-<h2>Documentos pendientes</h2>
-<div class="pend-grid">
-  {% for p in pendientes %}
-  <div class="pend"><span>{{ p.nombre }}</span><a class="boton chico suave" href="/mi/subir?documento={{ p.id }}"><svg class="ico"><use href="#i-upload"/></svg>Subir</a></div>
-  {% endfor %}
+<h2>Estado de mis documentos</h2>
+<div class="card panel">
+  <ul class="estados">
+    {% for c in checklist %}
+    <li class="estado-{{ c.estado }}">
+      <div class="estado-fila">
+        <span class="estado-nombre">{{ c.nombre }}</span>
+        <span class="badge {{ {'aprobado':'vigente','en_revision':'azul','rechazado':'vencido','sin_subir':'incompleto'}[c.estado] }}">{{ {'aprobado':'Aprobado','en_revision':'Pendiente de aprobación','rechazado':'Rechazado','sin_subir':'Sin subir'}[c.estado] }}</span>
+        {% if c.puede_subir and c.estado != 'aprobado' %}<a class="boton chico suave" href="/mi/subir?documento={{ c.id }}"><svg class="ico"><use href="#i-upload"/></svg>{{ 'Subir de nuevo' if c.estado == 'rechazado' else 'Subir' }}</a>{% endif %}
+        {% if c.estado == 'en_revision' %}<button type="button" class="chico suave" data-ver="/envios/{{ c.envio.id }}/ver" data-titulo="{{ c.nombre }} (en revisión)"><svg class="ico"><use href="#i-eye"/></svg>Ver mi envío</button>{% endif %}
+      </div>
+      {% if c.estado == 'rechazado' %}<p class="aviso-doc rechazo"><strong>Motivo del rechazo:</strong> {{ c.envio.motivo }}</p>{% endif %}
+      {% if c.estado == 'en_revision' %}<p class="ayuda">Enviado {{ c.envio.fecha_envio|fecha_hora }} · {{ c.envio.nombre_original }}. Espera la respuesta de RRHH; mientras tanto no puedes subir otro archivo.</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
 </div>
-{% endif %}
 {% include "_vista.html" %}
 {% endblock %}

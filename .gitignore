@@ -3,3 +3,5 @@
 venv/
 __pycache__/
 *.pyc
+# Archivos en revisión (todavía no aprobados por RRHH)
+pendientes/

@@ -20,7 +20,7 @@
     <td>{{ e.datos.puesto }}<span class="peq">{{ e.datos.area }}</span></td>
     <td><span class="pill">{{ e.datos.sucursal }}</span></td>
     <td><span class="sit {{ e.datos.estado|clase_estado }}">{{ e.datos.estado }}</span></td>
-    <td class="prog"><progress class="{{ e.clase }}" max="{{ e.datos.total }}" value="{{ e.datos.con_archivo }}"></progress><span class="peq">{{ e.datos.con_archivo }} de {{ e.datos.total }}</span></td>
+    <td class="prog"><progress class="{{ e.clase }}" max="{{ e.datos.total }}" value="{{ e.datos.con_archivo }}"></progress><span class="peq">{{ e.datos.con_archivo }} de {{ e.datos.total }}</span>{% if e.datos.por_revisar %}<a class="por-revisar" href="/empleados/{{ e.datos.id }}?pestana=documentos" title="Documentos esperando tu aprobación">{{ e.datos.por_revisar }} por revisar</a>{% endif %}</td>
     <td><span class="badge {{ e.clase }}">{{ e.estado }}</span></td>
     <td>
       <div class="acciones">

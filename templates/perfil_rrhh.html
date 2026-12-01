@@ -93,20 +93,70 @@
     <span class="ayuda">Quitar un documento no borra sus archivos; solo deja de pedirse y de contar.</span>
   </div>
 </form>
+{% if por_revisar %}
+<h2>Por revisar <span class="contador">{{ por_revisar|length }}</span></h2>
+<div class="revision">
+  {% for e in por_revisar %}
+  <section class="card doc revisar">
+    <header class="doc-cab">
+      <span class="tipo pdf">PDF</span>
+      <div class="doc-tit">
+        <h3>{{ e.documento }}</h3>
+        <span class="peq">{{ e.nombre_original }} · {{ e.tamano_txt }} · Enviado {{ e.fecha_envio|fecha_hora }}{% if e.fecha_vencimiento %} · Vence {{ e.fecha_vencimiento|fecha }}{% endif %}</span>
+      </div>
+      <span class="badge incompleto">Pendiente de aprobación</span>
+      <div class="acciones">
+        <button type="button" class="chico suave" data-ver="/envios/{{ e.id }}/ver" data-titulo="{{ e.documento }} (por revisar)"><svg class="ico"><use href="#i-eye"/></svg>Ver</button>
+        <form method="POST" action="/empleados/{{ empleado.id }}/envios/{{ e.id }}/aprobar" class="inline">
+          {{ campo_csrf() }}<button type="submit" class="chico"><svg class="ico"><use href="#i-check"/></svg>Aprobar</button>
+        </form>
+        <button type="button" class="chico peligro" data-rechazar="{{ e.id }}" data-doc="{{ e.documento }}"><svg class="ico"><use href="#i-alert"/></svg>Rechazar</button>
+      </div>
+    </header>
+  </section>
+  {% endfor %}
+</div>
+<dialog id="dlg-rechazo" class="dialogo">
+  <form method="POST" id="form-rechazo" action="">
+    {{ campo_csrf() }}
+    <h3>Rechazar <span id="rechazo-doc"></span></h3>
+    <p class="ayuda">El archivo se eliminará y el empleado verá este motivo para poder subirlo de nuevo.</p>
+    <label for="motivo">Motivo del rechazo</label>
+    <textarea name="motivo" id="motivo" rows="4" maxlength="500" required minlength="5" placeholder="Ej.: El documento está borroso, súbelo de nuevo escaneado a color."></textarea>
+    <div class="form-pie">
+      <button type="submit" class="peligro">Rechazar documento</button>
+      <button type="button" class="boton secundario" id="rechazo-cancelar">Cancelar</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(function(){
+  var dlg=document.getElementById("dlg-rechazo"), f=document.getElementById("form-rechazo");
+  document.querySelectorAll("[data-rechazar]").forEach(function(b){
+    b.addEventListener("click",function(){
+      f.action="/empleados/{{ empleado.id }}/envios/"+b.dataset.rechazar+"/rechazar";
+      document.getElementById("rechazo-doc").textContent=b.dataset.doc;
+      document.getElementById("motivo").value=""; dlg.showModal();
+    });
+  });
+  document.getElementById("rechazo-cancelar").addEventListener("click",function(){dlg.close();});
+})();
+</script>
+{% endif %}
 <h2>Checklist del expediente</h2>
 <div class="card panel">
-  <p class="ayuda sep">Solo aparecen los documentos solicitados a este empleado. Se marca solo cuando él sube el documento. {{ r.pendientes }} pendiente(s).</p>
+  <p class="ayuda sep">Solo aparecen los documentos solicitados a este empleado. Se marca cuando RRHH aprueba el documento que él subió. {{ r.pendientes }} pendiente(s).</p>
   <ul class="checklist">
     {% for c in checklist %}
     <li class="{{ 'hecho' if c.subido else 'falta' }}">
       <input type="checkbox" id="c{{ c.id }}" disabled {% if c.subido %}checked{% endif %}>
       <label for="c{{ c.id }}">{{ c.nombre }}</label>
-      <span class="badge {{ 'vigente' if c.subido else 'incompleto' }}">{{ 'Subido' if c.subido else 'Pendiente' }}</span>
+      <span class="badge {{ {'aprobado':'vigente','en_revision':'azul','rechazado':'vencido','sin_subir':'incompleto'}[c.estado] }}">{{ {'aprobado':'Aprobado','en_revision':'En revisión','rechazado':'Rechazado','sin_subir':'Sin subir'}[c.estado] }}</span>
     </li>
     {% endfor %}
   </ul>
 </div>
-<h2>Historial por documento</h2>
+<h2>Documentos aprobados</h2>
 {% include "_documentos.html" %}
 
 {% else %}

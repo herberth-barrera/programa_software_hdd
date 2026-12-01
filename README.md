@@ -57,12 +57,17 @@ Contraseña inicial de los empleados: `123456789`. El sistema obliga a cambiarla
 - Edición del perfil por RRHH. El código es inmutable y cada cambio queda registrado.
 - Datos personales (fecha de nacimiento, estado civil, dirección) que completa el propio empleado.
 - RRHH puede restablecer la contraseña de un empleado a la inicial.
-- Eliminación **restrictiva**: un perfil con archivos o documentos asociados no puede borrarse desde el sistema.
+- Eliminación **restrictiva**: un perfil con archivos aprobados o envíos en revisión no puede borrarse desde el sistema.
 
 **Gestión documental**
 - **Documentos solicitados por empleado**: RRHH elige, desde un desplegable con casillas que siempre muestra los 12 documentos del catálogo, cuáles debe entregar cada perfil (por ejemplo, 8 de 12 para un puesto operativo). Los demás no aparecen en el perfil del empleado, ni en su checklist, ni en su formulario de subida, y el servidor rechaza cualquier intento de subirlos. Se define al registrar al empleado y se puede ajustar después; quitar un documento no borra sus archivos, solo deja de pedirse y de contar.
-- Portal del empleado con su avance, sus documentos pendientes y botón de subida con **arrastrar y soltar**, validación inmediata y barra de progreso.
-- **Checklist automático**: el documento se marca como entregado en cuanto el empleado lo sube; nadie lo marca a mano.
+- **Aprobación por RRHH (v5)**: lo que sube el empleado **no entra a la base de datos**; queda como *Pendiente de aprobación* en una carpeta privada del servidor (`pendientes/`). En la pestaña *Documentos* del perfil, RRHH ve la sección **Por revisar** con vista previa y los botones **Aprobar** y **Rechazar**. Al aprobar, el archivo pasa a la base de datos como una versión nueva y el temporal se borra. Al rechazar (con motivo obligatorio) el archivo se elimina, desaparece para RRHH y el empleado ve el estado *Rechazado* con el motivo para poder subirlo de nuevo. El checklist, el avance y el expediente consolidado cuentan solo los documentos aprobados.
+- **Estados del empleado por documento**: *Sin subir*, *Pendiente de aprobación*, *Rechazado* (con motivo) y *Aprobado*.
+- **Una subida a la vez**: mientras un documento está pendiente no se puede subir otro archivo para él, y una vez aprobado solo se puede reemplazar cuando RRHH pulsa **Habilitar nueva subida**. La versión aprobada sigue vigente hasta que se apruebe la nueva; entonces la habilitación se cierra sola.
+- Si RRHH quita de la lista un documento que tenía un envío pendiente, el envío se cancela y su archivo temporal se borra.
+- En el listado de empleados, una insignia **«N por revisar»** avisa qué perfiles tienen documentos esperando.
+- Portal del empleado con su avance, el estado de cada documento y botón de subida con **arrastrar y soltar**, validación inmediata y barra de progreso.
+- **Checklist automático**: el documento se marca como entregado en cuanto RRHH aprueba lo que el empleado subió; nadie lo marca a mano.
 - **Vista previa** de los PDF en una ventana flotante, sin descargarlos.
 - **Expediente consolidado**: RRHH descarga un único PDF con portada, índice, marcadores y la versión más reciente de cada documento (se habilita cuando están todos los solicitados al empleado).
 - **Control de versiones**: subir un documento nunca reemplaza al anterior; se conserva todo el historial.
@@ -169,6 +174,10 @@ Si ya tienes datos de una versión anterior y no quieres perderlos, en phpMyAdmi
 
 Si ya aplicaste la v3, ejecuta además `migracion_v4.sql` para activar los **documentos solicitados por empleado**. No modifica la estructura: deja a todos los empleados existentes con los 12 documentos solicitados, para que RRHH ajuste perfil por perfil. Se puede ejecutar más de una vez sin duplicar nada.
 
+Para la **aprobación de documentos (v5)** ejecuta `migracion_v5.sql`: agrega la columna `expediente.resubida` y crea la tabla `envios_documento`. Los archivos que ya estaban subidos quedan como aprobados. Se puede ejecutar más de una vez. En el servidor, después de `git pull`, reinicia el sitio; la carpeta `pendientes/` se crea sola (se puede cambiar con la variable `HDD_PENDIENTES`).
+
+Para vaciar los documentos de prueba hay un script aparte, `limpiar_documentos.sql` (irreversible: borra archivos y sus líneas del historial, pero conserva empleados y cuentas).
+
 ## Estructura del proyecto
 ```
 .
@@ -219,8 +228,9 @@ Base de datos `hospital_hdd`.
 | `usuarios` | Cuenta de acceso de cada empleado (RRHH entra con Microsoft y no tiene fila) | `id` (PK), `empleado_id` (FK, único), `password_hash`, `debe_cambiar`, `intentos_fallidos`, `bloqueado_hasta`, `ultimo_acceso` |
 | `historial_cambios` | Bitácora de cambios por perfil (solo se agregan filas) | `id` (PK), `empleado_id` (FK), `lote`, `actor`, `rol_actor`, `tipo`, `campo`, `valor_anterior`, `valor_nuevo`, `fecha` |
 | `documentos` | Catálogo de documentos requeridos | `id` (PK), `nombre`, `requiere_vencimiento` |
-| `expediente` | Documentos que RRHH le solicita a cada empleado: una fila = un documento solicitado (`entregado` ya no se usa; el avance sale de los archivos) | `empleado_id` (PK, FK), `documento_id` (PK, FK), `entregado` |
-| `archivos` | Cada versión subida | `id` (PK), `empleado_id` (FK), `documento_id` (FK), `version`, `nombre_original`, `tamano`, `contenido` (LONGBLOB), `fecha_vencimiento`, `fecha_subida` |
+| `expediente` | Documentos que RRHH le solicita a cada empleado: una fila = un documento solicitado (`entregado` ya no se usa; el avance sale de los archivos) | `empleado_id` (PK, FK), `documento_id` (PK, FK), `entregado`, `resubida` (1 = RRHH habilitó una nueva subida) |
+| `envios_documento` | Envíos del empleado en revisión (v5): estado `pendiente`, `aprobado`, `rechazado` o `cancelado`, motivo del rechazo y nombre interno del archivo temporal | `id` (PK), `empleado_id` (FK), `documento_id` (FK), `nombre_original`, `tamano`, `ruta`, `fecha_vencimiento`, `estado`, `motivo`, `archivo_id`, `fecha_envio`, `revisado_por`, `fecha_revision` |
+| `archivos` | Cada versión **aprobada** | `id` (PK), `empleado_id` (FK), `documento_id` (FK), `version`, `nombre_original`, `tamano`, `contenido` (LONGBLOB), `fecha_vencimiento`, `fecha_subida` |
 | `archivo_partes` | Resto de cada archivo en bloques de 256 KB | `archivo_id` (PK, FK), `orden` (PK), `contenido` (LONGBLOB) |
 
 Relaciones e integridad:
@@ -229,7 +239,7 @@ Relaciones e integridad:
 - `empleados.codigo` es único.
 
 ## Gestión de archivos
-- Solo el **empleado** sube archivos; RRHH únicamente los revisa.
+- Solo el **empleado** sube archivos; RRHH los revisa y decide. Un archivo subido espera en `pendientes/` con un **nombre aleatorio** de 32 caracteres (el nombre original solo se guarda como dato) y fuera de `static/`, por lo que no tiene URL pública; solo se sirve por `/envios/<id>/ver|descargar` a RRHH o a su dueño. Si algo falla al guardar, se borra el temporal para no dejar archivos huérfanos.
 - El formulario usa `method="POST"` y `enctype="multipart/form-data"`; Flask recibe el archivo con `request.files`.
 - **Validaciones:** documento seleccionado, archivo presente, extensión `.pdf`, contenido realmente PDF (firma `%PDF-`, no solo la extensión), archivo no vacío, tamaño máximo de 1 GB, fecha de vencimiento obligatoria para el DUI y fecha válida. Se verifican en el navegador y de nuevo en el servidor.
 - **Versionado:** la versión siguiente se calcula con `SELECT MAX(version)`; la primera es 1.
@@ -247,7 +257,7 @@ Relaciones e integridad:
 ## Historial de cambios
 Cada vez que cambia algo en un perfil queda constancia: **quién** lo hizo (correo de RRHH o código del empleado), **cuándo**, **qué campo** y el **valor anterior y el nuevo**. Se registran:
 - Cambios en el perfil, hechos por RRHH o por el empleado. Solo se guardan los campos que realmente cambiaron.
-- Cada documento subido (con su versión).
+- Cada documento enviado a revisión, aprobado o rechazado (con el motivo), y cada vez que RRHH habilita una nueva subida o se cancela un envío.
 - Cambios y restablecimientos de contraseña, sin guardar nunca la contraseña.
 - La generación del expediente consolidado.
 
@@ -257,7 +267,7 @@ El registro se escribe en la misma transacción que el cambio: si el cambio fall
 - El código de empleado lo asigna el servidor; cualquier valor enviado desde el formulario se ignora.
 - Los menús desplegables se validan también en el servidor: un valor fuera de las listas se rechaza.
 - Un empleado solo puede ver y subir los documentos que RRHH le solicitó, y el servidor lo valida; un perfil siempre debe tener al menos un documento solicitado.
-- Un perfil solo puede eliminarse si no tiene archivos subidos; en caso contrario, se recomienda cambiar su estado a *Inactivo*.
+- Un perfil solo puede eliminarse si no tiene archivos aprobados ni envíos en revisión; en caso contrario, se recomienda cambiar su estado a *Inactivo*.
 - Los nombres de archivo se limpian y nunca se usan como ruta en disco, porque el contenido vive en la base de datos.
 - Todas las consultas son parametrizadas.
 - Control de acceso en dos capas: un filtro general que exige sesión y un decorador por rol en cada ruta. Un empleado no puede abrir páginas de RRHH ni archivos de otro empleado.
@@ -287,6 +297,9 @@ El registro se escribe en la misma transacción que el cambio: si el cambio fall
 | `/empleados/<id>/documentos-solicitados` | POST | Define qué documentos se le solicitan al empleado |
 | `/empleados/<id>/password/restablecer` | POST | Devuelve la contraseña a la inicial |
 | `/empleados/<id>/expediente.pdf` | GET | Expediente completo en un solo PDF |
+| `/empleados/<id>/envios/<envio>/aprobar` | POST | Aprueba un envío: pasa a la base de datos como versión nueva |
+| `/empleados/<id>/envios/<envio>/rechazar` | POST | Rechaza un envío con motivo obligatorio y borra el archivo |
+| `/empleados/<id>/documentos/<doc>/habilitar` | POST | Habilita que el empleado suba otra versión de un documento aprobado |
 | `/empleados/eliminar/<id>` | POST | Eliminación restrictiva |
 | `/resumen` | GET | Clasificación de expedientes y contadores |
 
@@ -297,13 +310,14 @@ El registro se escribe en la misma transacción que el cambio: si el cambio fall
 | `/mi/expediente` | GET | Avance, documentos y pendientes |
 | `/mi/perfil` | GET, POST | Edición de fecha de nacimiento, estado civil y dirección |
 | `/mi/historial` | GET | Historial de su perfil |
-| `/mi/subir` | GET, POST | Subida de un documento PDF (nueva versión) |
+| `/mi/subir` | GET, POST | Envío de un documento PDF a revisión |
 | `/cuenta/password` | GET, POST | Cambio de contraseña |
 
 **Compartidas (RRHH y dueño del archivo)**
 
 | Ruta | Método | Función |
 |---|---|---|
+| `/envios/<id>/ver` y `/envios/<id>/descargar` | GET | Archivo en revisión (solo mientras está pendiente) |
 | `/archivos/<id>/ver` | GET | Vista previa en línea del PDF |
 | `/archivos/<id>/descargar` | GET | Descarga de una versión |
 | `/logout` | POST | Cerrar sesión |

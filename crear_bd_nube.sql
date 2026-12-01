@@ -4,6 +4,7 @@
 SET NAMES utf8mb4;
 
 -- Primero las tablas hijas, al final las padres
+DROP TABLE IF EXISTS envios_documento;
 DROP TABLE IF EXISTS historial_cambios;
 DROP TABLE IF EXISTS usuarios;
 DROP TABLE IF EXISTS archivo_partes;
@@ -45,6 +46,7 @@ CREATE TABLE expediente (
     empleado_id INT NOT NULL,
     documento_id INT NOT NULL,
     entregado TINYINT NOT NULL DEFAULT 0,
+    resubida TINYINT NOT NULL DEFAULT 0,   -- 1 = RRHH habilitó subir otra versión de un documento ya aprobado (v5)
     PRIMARY KEY (empleado_id, documento_id),
     FOREIGN KEY (empleado_id) REFERENCES empleados(id) ON DELETE CASCADE,
     FOREIGN KEY (documento_id) REFERENCES documentos(id)
@@ -64,6 +66,27 @@ CREATE TABLE archivos (
     fecha_vencimiento DATE NULL,
     fecha_subida DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_version (empleado_id, documento_id, version),
+    FOREIGN KEY (empleado_id) REFERENCES empleados(id) ON DELETE CASCADE,
+    FOREIGN KEY (documento_id) REFERENCES documentos(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Envíos de documentos en revisión (v5). El archivo pendiente NO está en la base: vive en la carpeta
+-- privada "pendientes/" del servidor hasta que RRHH lo aprueba (entonces pasa a "archivos") o lo rechaza (se borra).
+CREATE TABLE envios_documento (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    empleado_id INT NOT NULL,
+    documento_id INT NOT NULL,
+    nombre_original VARCHAR(255) NOT NULL,
+    tamano BIGINT NOT NULL,
+    ruta VARCHAR(64) NULL,                  -- nombre interno aleatorio del archivo temporal; NULL cuando ya no existe
+    fecha_vencimiento DATE NULL,
+    estado VARCHAR(12) NOT NULL DEFAULT 'pendiente',   -- pendiente | aprobado | rechazado | cancelado
+    motivo VARCHAR(500) NULL,               -- razón del rechazo
+    archivo_id INT NULL,                    -- archivo creado al aprobar
+    fecha_envio DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revisado_por VARCHAR(150) NULL,
+    fecha_revision DATETIME NULL,
+    INDEX idx_envios_empleado (empleado_id, documento_id, estado),
     FOREIGN KEY (empleado_id) REFERENCES empleados(id) ON DELETE CASCADE,
     FOREIGN KEY (documento_id) REFERENCES documentos(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

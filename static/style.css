@@ -341,3 +341,23 @@ button.suave:hover { background: #d9e5f7; }
 .solicitar { padding: 16px; margin-bottom: 20px; }
 .selector-pie { display: flex; align-items: center; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
 .form-card .selector { margin-top: 24px; }
+
+/* ---------- Aprobación de documentos (v5) ---------- */
+.aviso-doc { margin: 0; padding: 10px 18px; font-size: 13px; background: var(--sky); color: var(--navy); border-top: 1px solid var(--line); }
+.aviso-doc.ok { background: var(--ok-bg); color: var(--ok); }
+.aviso-doc.rechazo { background: var(--bad-bg); color: var(--bad); }
+.estados { list-style: none; margin: 0; padding: 0; }
+.estados li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.estados li:last-child { border-bottom: 0; }
+.estado-fila { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.estado-nombre { font-weight: 600; margin-right: auto; }
+.estados .aviso-doc { margin-top: 10px; border-radius: 8px; border-top: 0; }
+.estados .ayuda { margin: 8px 0 0; }
+.por-revisar { text-decoration: none; margin-left: 6px; }
+.contador, .por-revisar { display: inline-block; min-width: 22px; padding: 1px 8px; border-radius: 999px; background: var(--warn-bg);
+            color: var(--warn); font-size: 13px; font-weight: 700; text-align: center; vertical-align: middle; }
+.revision .doc { border-left: 4px solid var(--warn); }
+.dialogo { border: 0; border-radius: 14px; padding: 24px; width: min(480px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+.dialogo::backdrop { background: rgba(10, 20, 40, .45); }
+.dialogo textarea { width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; font: inherit; resize: vertical; box-sizing: border-box; }
+.dialogo .form-pie { margin-top: 16px; display: flex; gap: 10px; }

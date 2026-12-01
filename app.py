@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -9,7 +10,7 @@ from datetime import datetime, date, timedelta
 from urllib.parse import quote
 
 import mysql.connector
-from flask import Flask, render_template, request, redirect, abort, Response, flash, session
+from flask import Flask, render_template, request, redirect, abort, Response, flash, session, send_file
 
 import seguridad as seg
 from expediente_pdf import construir_expediente, ErrorExpediente
@@ -63,6 +64,10 @@ PREFIJO_CODIGO = "HDD-"
 EXTENSIONES_PERMITIDAS = (".pdf",)
 MAX_BYTES = 1024 ** 3          # 1 GB por documento
 TAMANO_PARTE = 256 * 1024      # cada pedazo que se guarda en la base de datos
+# Carpeta privada (fuera de static) donde esperan los documentos hasta que RRHH los aprueba o rechaza
+PENDIENTES = os.environ.get("HDD_PENDIENTES") or os.path.join(CARPETA, "pendientes")
+MIN_MOTIVO = 5
+MAX_MOTIVO = 500
 app.config["MAX_CONTENT_LENGTH"] = MAX_BYTES + 8 * 1024 * 1024
 
 # XAMPP
@@ -278,6 +283,9 @@ def obtener_empleados():
     cursor.execute("""
         SELECT e.*,
                (SELECT COUNT(*) FROM expediente x WHERE x.empleado_id = e.id) AS total,
+               (SELECT COUNT(*) FROM envios_documento v
+                WHERE v.empleado_id = e.id AND v.estado = 'pendiente') AS por_revisar,
+               (SELECT COUNT(*) FROM archivos a2 WHERE a2.empleado_id = e.id) AS n_archivos,
                (SELECT COUNT(DISTINCT a.documento_id) FROM archivos a
                 JOIN expediente x ON x.empleado_id = a.empleado_id AND x.documento_id = a.documento_id
                 WHERE a.empleado_id = e.id) AS con_archivo,
@@ -300,10 +308,30 @@ def texto_dias(n):
     return "1 día" if n == 1 else "%d días" % n
 
 
+def ruta_pendiente(interno):
+    """Ruta del archivo temporal. Solo acepta el nombre aleatorio que genera el sistema."""
+    if not interno or not re.fullmatch(r"[0-9a-f]{32}", interno):
+        return None
+    return os.path.join(PENDIENTES, interno)
+
+
+def borrar_pendiente(interno):
+    ruta = ruta_pendiente(interno)
+    if ruta:
+        try:
+            os.remove(ruta)
+        except OSError:
+            pass          # si ya no existe no pasa nada
+
+
+def ahora_texto():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 def documentos_solicitados(cursor, emp_id):
     """Documentos que RRHH le pide a este empleado (una fila en expediente = un documento solicitado)."""
     cursor.execute("""
-        SELECT d.id, d.nombre, d.requiere_vencimiento
+        SELECT d.id, d.nombre, d.requiere_vencimiento, x.resubida
         FROM expediente x JOIN documentos d ON d.id = x.documento_id
         WHERE x.empleado_id = %s ORDER BY d.id
     """, (emp_id,))
@@ -321,8 +349,28 @@ def leer_seleccion(cursor):
     return ids, ""
 
 
+def envios_vigentes(cursor, emp_id, ids_documentos):
+    """El último envío de cada documento solicitado, si sigue en revisión o fue rechazado."""
+    cursor.execute("""
+        SELECT v.id, v.documento_id, d.nombre AS documento, v.nombre_original, v.tamano,
+               v.fecha_vencimiento, v.estado, v.motivo, v.fecha_envio, v.fecha_revision
+        FROM envios_documento v JOIN documentos d ON d.id = v.documento_id
+        WHERE v.empleado_id = %s ORDER BY v.id DESC
+    """, (emp_id,))
+    ultimo = {}
+    for fila in cursor.fetchall():
+        ultimo.setdefault(fila["documento_id"], fila)          # el primero es el más reciente
+    vigentes = {}
+    for doc_id, fila in ultimo.items():
+        if doc_id in ids_documentos and fila["estado"] in ("pendiente", "rechazado"):
+            fila["tamano_txt"] = formato_tamano(fila["tamano"])
+            vigentes[doc_id] = fila
+    return vigentes
+
+
 def datos_documentos(cursor, emp_id):
-    """Archivos agrupados por documento (con versiones), checklist y resumen. Lo usan RRHH y el empleado."""
+    """Archivos aprobados agrupados por documento (con versiones), estado de cada documento solicitado
+    (sin subir, en revisión, rechazado o aprobado), envíos por revisar y resumen. Lo usan RRHH y el empleado."""
     cursor.execute("""
         SELECT a.id, a.documento_id, d.nombre AS documento, a.version, a.nombre_original,
                a.tamano, a.fecha_vencimiento, a.fecha_subida
@@ -370,11 +418,39 @@ def datos_documentos(cursor, emp_id):
         else:
             por_documento[fila["documento_id"]]["versiones"].append(item)
 
-    checklist = [{"id": d["id"], "nombre": d["nombre"], "subido": d["id"] in por_documento} for d in todos]
+    envios = envios_vigentes(cursor, emp_id, {d["id"] for d in todos})
+    habilitada = {d["id"]: bool(d["resubida"]) for d in todos}
+    for g in grupos:
+        envio = envios.get(g["documento_id"])
+        g["envio"] = envio
+        g["habilitada"] = habilitada.get(g["documento_id"], False)
+        g["en_revision"] = bool(envio and envio["estado"] == "pendiente")
+        g["puede_subir"] = g["habilitada"] and not g["en_revision"]
+
+    checklist = []
+    for d in todos:
+        envio = envios.get(d["id"])
+        aprobado = d["id"] in por_documento
+        en_revision = bool(envio and envio["estado"] == "pendiente")
+        if aprobado:
+            estado = "aprobado"
+        elif en_revision:
+            estado = "en_revision"
+        elif envio:
+            estado = "rechazado"
+        else:
+            estado = "sin_subir"
+        # Pendiente: espera la decisión de RRHH. Aprobado: solo si RRHH habilitó una nueva subida.
+        puede_subir = (not en_revision) and (not aprobado or habilitada[d["id"]])
+        checklist.append({"id": d["id"], "nombre": d["nombre"], "subido": aprobado, "estado": estado,
+                          "envio": envio, "puede_subir": puede_subir})
     pendientes = [c for c in checklist if not c["subido"]]
+    por_revisar = [e for e in envios.values() if e["estado"] == "pendiente"]
+    por_revisar.sort(key=lambda e: e["id"])
     resumen_archivos = {"subidos": len(grupos), "total": len(todos), "vigentes": vigentes,
-                        "vencidos": vencidos, "pendientes": len(pendientes)}
-    return grupos, checklist, pendientes, resumen_archivos
+                        "vencidos": vencidos, "pendientes": len(pendientes), "en_revision": len(por_revisar),
+                        "rechazados": len([c for c in checklist if c["estado"] == "rechazado"])}
+    return grupos, checklist, pendientes, resumen_archivos, por_revisar
 
 
 def leer_historial(cursor, emp_id):
@@ -536,6 +612,7 @@ def listar():
     con_vencidos = 0
     docs_subidos = 0
     docs_requeridos = 0
+    por_revisar = 0
     for fila in filas:
         docs_subidos = docs_subidos + fila["con_archivo"]
         docs_requeridos = docs_requeridos + fila["total"]
@@ -547,11 +624,12 @@ def listar():
             con_vencidos = con_vencidos + 1
         else:
             estado, clase = "Incompleto", "incompleto"
-        # Solo se puede eliminar un perfil que no tenga archivos subidos
+        # Solo se puede eliminar un perfil sin archivos aprobados ni envíos en revisión
+        por_revisar = por_revisar + fila["por_revisar"]
         empleados.append({"datos": fila, "estado": estado, "clase": clase,
-                          "eliminable": fila["con_archivo"] == 0})
+                          "eliminable": fila["n_archivos"] == 0 and fila["por_revisar"] == 0})
     kpis = {"total": len(filas), "completos": completos, "con_vencidos": con_vencidos,
-            "docs_subidos": docs_subidos, "docs_requeridos": docs_requeridos}
+            "docs_subidos": docs_subidos, "docs_requeridos": docs_requeridos, "por_revisar": por_revisar}
     return render_template("empleados.html", empleados=empleados, kpis=kpis)
 
 
@@ -622,7 +700,7 @@ def perfil_rrhh(emp_id):
     conexion = conectar()
     cursor = conexion.cursor(dictionary=True)
     empleado = cargar_empleado(cursor, emp_id)
-    grupos, checklist, pendientes, r = datos_documentos(cursor, emp_id)
+    grupos, checklist, pendientes, r, por_revisar = datos_documentos(cursor, emp_id)
     historial = leer_historial(cursor, emp_id)
     ids_solicitados = {c["id"] for c in checklist}
     cursor.execute("SELECT id, nombre FROM documentos ORDER BY id")
@@ -636,7 +714,7 @@ def perfil_rrhh(emp_id):
     if pestana not in ("datos", "documentos", "historial"):
         pestana = "datos"
     return render_template("perfil_rrhh.html", empleado=empleado, grupos=grupos, checklist=checklist,
-                           pendientes=pendientes, r=r, historial=historial, cuenta=cuenta, catalogo=catalogo,
+                           pendientes=pendientes, r=r, por_revisar=por_revisar, historial=historial, cuenta=cuenta, catalogo=catalogo,
                            pestana=pestana, completo=perfil_completo(empleado),
                            expediente_listo=(r["total"] > 0 and r["subidos"] == r["total"]))
 
@@ -665,7 +743,18 @@ def guardar_solicitados(emp_id):
         flash("No hubo cambios en los documentos solicitados.", "ok")
         return redirect("/empleados/%d?pestana=documentos" % emp_id)
     # Quitar un documento no borra sus archivos: solo deja de pedirse (y de contar)
+    por_borrar = []
+    cancelados = []
     for doc_id in quitados:
+        # Si tenía un envío en revisión, se cancela y se borra el archivo temporal
+        cursor.execute("SELECT id, ruta FROM envios_documento WHERE empleado_id = %s AND documento_id = %s "
+                       "AND estado = 'pendiente'", (emp_id, doc_id))
+        for envio in cursor.fetchall():
+            cursor.execute("UPDATE envios_documento SET estado = 'cancelado', ruta = NULL, motivo = %s, "
+                           "revisado_por = %s, fecha_revision = %s WHERE id = %s",
+                           ("El documento dejó de solicitarse", seg.quien_actua()[0], ahora_texto(), envio["id"]))
+            por_borrar.append(envio["ruta"])
+            cancelados.append(doc_id)
         cursor.execute("DELETE FROM expediente WHERE empleado_id = %s AND documento_id = %s", (emp_id, doc_id))
     for doc_id in agregados:
         cursor.execute("INSERT INTO expediente (empleado_id, documento_id, entregado) VALUES (%s, %s, 0)",
@@ -673,8 +762,12 @@ def guardar_solicitados(emp_id):
     cambios = [("Documentos solicitados", "%d documento(s)" % len(antes), "%d documento(s)" % len(despues))]
     cambios += [("Documento solicitado", "", nombres[i]) for i in agregados]
     cambios += [("Documento solicitado", nombres[i], "") for i in quitados]
+    cambios += [("Envío en revisión · " + nombres[i], "En revisión", "Cancelado: ya no se solicita")
+                for i in cancelados]
     registrar_cambios(cursor, emp_id, "expediente", cambios)
     conexion.commit()
+    for interno in por_borrar:
+        borrar_pendiente(interno)
     cursor.close()
     conexion.close()
     flash("Se actualizaron los documentos solicitados a %s: ahora son %d." % (empleado["codigo"], len(despues)), "ok")
@@ -777,6 +870,14 @@ def eliminar(emp_id):
         conexion.close()
         flash("%s no se puede eliminar porque tiene archivos subidos. Cambia su estado a Inactivo si ya no "
               "trabaja en el hospital." % empleado["codigo"], "error")
+        return redirect("/empleados")
+    cursor.execute("SELECT COUNT(*) AS n FROM envios_documento WHERE empleado_id = %s AND estado = 'pendiente'",
+                   (emp_id,))
+    if cursor.fetchone()["n"] > 0:
+        cursor.close()
+        conexion.close()
+        flash("%s no se puede eliminar porque tiene documentos en revisión. Apruébalos o recházalos primero."
+              % empleado["codigo"], "error")
         return redirect("/empleados")
     # El historial y la cuenta se borran solos (ON DELETE CASCADE)
     cursor.execute("DELETE FROM expediente WHERE empleado_id = %s", (emp_id,))
@@ -921,11 +1022,11 @@ def mi_expediente():
     conexion = conectar()
     cursor = conexion.cursor(dictionary=True)
     empleado = cargar_empleado(cursor, session["empleado_id"])
-    grupos, checklist, pendientes, r = datos_documentos(cursor, empleado["id"])
+    grupos, checklist, pendientes, r, por_revisar = datos_documentos(cursor, empleado["id"])
     cursor.close()
     conexion.close()
     return render_template("mi_expediente.html", empleado=empleado, grupos=grupos, pendientes=pendientes,
-                           r=r, completo=perfil_completo(empleado))
+                           checklist=checklist, r=r, por_revisar=por_revisar, completo=perfil_completo(empleado))
 
 
 @app.route("/mi/perfil", methods=["GET", "POST"])
@@ -981,7 +1082,12 @@ def subir():
     cursor = conexion.cursor(dictionary=True)
     empleado = cargar_empleado(cursor, session["empleado_id"])
     emp_id = empleado["id"]
-    documentos = documentos_solicitados(cursor, emp_id)      # solo los que RRHH le pidió
+    solicitados = documentos_solicitados(cursor, emp_id)      # solo los que RRHH le pidió
+    _g, checklist, _p, _r, _x = datos_documentos(cursor, emp_id)
+    subibles = {c["id"] for c in checklist if c["puede_subir"]}
+    documentos = [d for d in solicitados if d["id"] in subibles]
+    # Para validar el POST se usan todos los solicitados, así el mensaje de error es claro
+    documentos_post = solicitados
 
     error = ""
     datos = {"documento_id": request.args.get("documento", ""), "fecha_vencimiento": ""}
@@ -1005,7 +1111,7 @@ def subir():
         extension = os.path.splitext(nombre)[1].lower()
 
         documento = None
-        for d in documentos:
+        for d in documentos_post:
             if str(d["id"]) == datos["documento_id"]:
                 documento = d
 
@@ -1028,35 +1134,43 @@ def subir():
         elif not vencimiento_valido:
             error = "La fecha de vencimiento no es válida."
         else:
-            cursor.execute(
-                "SELECT MAX(version) AS ultima FROM archivos WHERE empleado_id = %s AND documento_id = %s",
-                (emp_id, documento["id"]))
-            version = (cursor.fetchone()["ultima"] or 0) + 1
-            # El primer pedazo va en la fila del archivo; el resto, en archivo_partes
-            primera = archivo.stream.read(TAMANO_PARTE)
-            cursor.execute(
-                "INSERT INTO archivos (empleado_id, documento_id, version, nombre_original, tamano, "
-                "contenido, fecha_vencimiento) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (emp_id, documento["id"], version, nombre, tamano, primera,
-                 datos["fecha_vencimiento"] or None))
-            archivo_id = cursor.lastrowid
-            orden = 1
-            while True:
-                pedazo = archivo.stream.read(TAMANO_PARTE)
-                if not pedazo:
-                    break
+            # Estado actual del documento: no se puede subir si hay un envío en revisión
+            # ni si ya está aprobado y RRHH no habilitó una nueva subida.
+            _g, checklist, _p, _r, _x = datos_documentos(cursor, emp_id)
+            estado = [c for c in checklist if c["id"] == documento["id"]][0]
+            if estado["estado"] == "en_revision":
+                error = "Este documento ya está en revisión. Espera la respuesta de RRHH."
+            elif not estado["puede_subir"]:
+                error = "Este documento ya fue aprobado. RRHH debe habilitar una nueva subida."
+        if documento is not None and error == "" and nombre and extension in EXTENSIONES_PERMITIDAS \
+                and 0 < tamano <= MAX_BYTES and firma == b"%PDF-" and vencimiento_valido \
+                and not (documento["requiere_vencimiento"] and datos["fecha_vencimiento"] == ""):
+            # El archivo espera en la carpeta privada; no entra a la base hasta que RRHH lo apruebe
+            os.makedirs(PENDIENTES, exist_ok=True)
+            interno = secrets.token_hex(16)
+            destino = ruta_pendiente(interno)
+            try:
+                with open(destino, "wb") as f:
+                    while True:
+                        pedazo = archivo.stream.read(TAMANO_PARTE)
+                        if not pedazo:
+                            break
+                        f.write(pedazo)
                 cursor.execute(
-                    "INSERT INTO archivo_partes (archivo_id, orden, contenido) VALUES (%s, %s, %s)",
-                    (archivo_id, orden, pedazo))
-                orden = orden + 1
-            anterior = ("v%d" % (version - 1)) if version > 1 else ""
-            registrar_cambios(cursor, emp_id, "documento", [(
-                documento["nombre"], anterior, "v%d · %s (%s)" % (version, nombre, formato_tamano(tamano)))])
-            # Todo o nada: si algo falla antes de este commit no queda un archivo a medias
-            conexion.commit()
+                    "INSERT INTO envios_documento (empleado_id, documento_id, nombre_original, tamano, ruta, "
+                    "fecha_vencimiento, estado, fecha_envio) VALUES (%s, %s, %s, %s, %s, %s, 'pendiente', %s)",
+                    (emp_id, documento["id"], nombre, tamano, interno, datos["fecha_vencimiento"] or None,
+                     ahora_texto()))
+                registrar_cambios(cursor, emp_id, "documento", [(
+                    documento["nombre"], "", "Enviado a revisión · %s (%s)" % (nombre, formato_tamano(tamano)))])
+                conexion.commit()
+            except Exception:
+                conexion.rollback()
+                borrar_pendiente(interno)
+                raise
             cursor.close()
             conexion.close()
-            flash("%s se guardó como versión %d." % (nombre, version), "ok")
+            flash("%s se envió a revisión. RRHH lo aprobará o te dirá qué corregir." % nombre, "ok")
             return redirect("/mi/expediente")
     cursor.close()
     conexion.close()
@@ -1128,6 +1242,178 @@ def descargar(archivo_id):
 @app.route("/archivos/<int:archivo_id>/ver")
 def ver_archivo(archivo_id):
     return enviar_archivo(archivo_id, en_linea=True)
+
+
+# ====================================================================
+#   REVISIÓN DE ENVÍOS (RRHH aprueba o rechaza)
+# ====================================================================
+def cargar_envio(cursor, envio_id):
+    cursor.execute("""
+        SELECT v.*, d.nombre AS documento FROM envios_documento v
+        JOIN documentos d ON d.id = v.documento_id WHERE v.id = %s
+    """, (envio_id,))
+    return cursor.fetchone()
+
+
+@app.route("/envios/<int:envio_id>/ver")
+def ver_envio(envio_id):
+    return enviar_envio(envio_id, en_linea=True)
+
+
+@app.route("/envios/<int:envio_id>/descargar")
+def descargar_envio(envio_id):
+    return enviar_envio(envio_id, en_linea=False)
+
+
+def enviar_envio(envio_id, en_linea):
+    """Entrega el archivo en revisión. Solo RRHH o el empleado dueño, y solo mientras está pendiente."""
+    conexion = conectar()
+    cursor = conexion.cursor(dictionary=True)
+    envio = cargar_envio(cursor, envio_id)
+    cursor.close()
+    conexion.close()
+    if envio is None:
+        abort(404)
+    if session.get("rol") != "rrhh" and envio["empleado_id"] != session.get("empleado_id"):
+        abort(403)
+    ruta = ruta_pendiente(envio["ruta"])
+    if envio["estado"] != "pendiente" or not ruta or not os.path.isfile(ruta):
+        abort(404)
+    respuesta = send_file(ruta, mimetype="application/pdf", conditional=False)
+    disposicion = "inline" if en_linea else "attachment"
+    respuesta.headers["Content-Disposition"] = "%s; filename*=UTF-8''%s" % (disposicion, quote(envio["nombre_original"]))
+    respuesta.headers["Cache-Control"] = "no-store"
+    return respuesta
+
+
+def volver_a_documentos(emp_id):
+    return redirect("/empleados/%d?pestana=documentos" % emp_id)
+
+
+@app.route("/empleados/<int:emp_id>/envios/<int:envio_id>/aprobar", methods=["POST"])
+@seg.solo_rrhh
+def aprobar_envio(emp_id, envio_id):
+    conexion = conectar()
+    cursor = conexion.cursor(dictionary=True)
+    envio = cargar_envio(cursor, envio_id)
+    if envio is None or envio["empleado_id"] != emp_id:
+        cursor.close()
+        conexion.close()
+        abort(404)
+    ruta = ruta_pendiente(envio["ruta"])
+    if envio["estado"] != "pendiente" or not ruta or not os.path.isfile(ruta):
+        cursor.close()
+        conexion.close()
+        flash("Ese envío ya fue revisado o ya no existe.", "error")
+        return volver_a_documentos(emp_id)
+    revisor = seg.quien_actua()[0]
+    try:
+        cursor.execute("SELECT MAX(version) AS ultima FROM archivos WHERE empleado_id = %s AND documento_id = %s",
+                       (emp_id, envio["documento_id"]))
+        version = (cursor.fetchone()["ultima"] or 0) + 1
+        with open(ruta, "rb") as f:
+            primera = f.read(TAMANO_PARTE)
+            cursor.execute(
+                "INSERT INTO archivos (empleado_id, documento_id, version, nombre_original, tamano, "
+                "contenido, fecha_vencimiento) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (emp_id, envio["documento_id"], version, envio["nombre_original"], envio["tamano"],
+                 primera, envio["fecha_vencimiento"]))
+            archivo_id = cursor.lastrowid
+            orden = 1
+            while True:
+                pedazo = f.read(TAMANO_PARTE)
+                if not pedazo:
+                    break
+                cursor.execute("INSERT INTO archivo_partes (archivo_id, orden, contenido) VALUES (%s, %s, %s)",
+                               (archivo_id, orden, pedazo))
+                orden = orden + 1
+        cursor.execute("UPDATE envios_documento SET estado = 'aprobado', ruta = NULL, archivo_id = %s, "
+                       "revisado_por = %s, fecha_revision = %s WHERE id = %s",
+                       (archivo_id, revisor, ahora_texto(), envio_id))
+        # Si RRHH había habilitado una nueva subida, se cierra al aprobarse la versión nueva
+        cursor.execute("UPDATE expediente SET resubida = 0 WHERE empleado_id = %s AND documento_id = %s",
+                       (emp_id, envio["documento_id"]))
+        anterior = ("v%d" % (version - 1)) if version > 1 else ""
+        registrar_cambios(cursor, emp_id, "documento", [(
+            envio["documento"], anterior, "Aprobado · v%d · %s" % (version, envio["nombre_original"]))])
+        conexion.commit()
+    except Exception:
+        conexion.rollback()
+        raise
+    finally:
+        cursor.close()
+        conexion.close()
+    borrar_pendiente(envio["ruta"])          # ya está en la base: el temporal sobra
+    flash("%s aprobado: ya forma parte del expediente (versión %d)." % (envio["documento"], version), "ok")
+    return volver_a_documentos(emp_id)
+
+
+@app.route("/empleados/<int:emp_id>/envios/<int:envio_id>/rechazar", methods=["POST"])
+@seg.solo_rrhh
+def rechazar_envio(emp_id, envio_id):
+    motivo = " ".join(request.form.get("motivo", "").split())
+    conexion = conectar()
+    cursor = conexion.cursor(dictionary=True)
+    envio = cargar_envio(cursor, envio_id)
+    if envio is None or envio["empleado_id"] != emp_id:
+        cursor.close()
+        conexion.close()
+        abort(404)
+    if envio["estado"] != "pendiente":
+        cursor.close()
+        conexion.close()
+        flash("Ese envío ya fue revisado.", "error")
+        return volver_a_documentos(emp_id)
+    if len(motivo) < MIN_MOTIVO:
+        cursor.close()
+        conexion.close()
+        flash("Escribe el motivo del rechazo (mínimo %d caracteres)." % MIN_MOTIVO, "error")
+        return volver_a_documentos(emp_id)
+    motivo = motivo[:MAX_MOTIVO]
+    cursor.execute("UPDATE envios_documento SET estado = 'rechazado', ruta = NULL, motivo = %s, "
+                   "revisado_por = %s, fecha_revision = %s WHERE id = %s",
+                   (motivo, seg.quien_actua()[0], ahora_texto(), envio_id))
+    registrar_cambios(cursor, emp_id, "documento", [(
+        envio["documento"], "En revisión · " + envio["nombre_original"], "Rechazado · motivo: " + motivo)])
+    conexion.commit()
+    cursor.close()
+    conexion.close()
+    borrar_pendiente(envio["ruta"])          # el archivo rechazado se elimina
+    flash("%s rechazado. El empleado verá el motivo y podrá subirlo de nuevo." % envio["documento"], "ok")
+    return volver_a_documentos(emp_id)
+
+
+@app.route("/empleados/<int:emp_id>/documentos/<int:doc_id>/habilitar", methods=["POST"])
+@seg.solo_rrhh
+def habilitar_subida(emp_id, doc_id):
+    conexion = conectar()
+    cursor = conexion.cursor(dictionary=True)
+    cursor.execute("SELECT x.resubida, d.nombre FROM expediente x JOIN documentos d ON d.id = x.documento_id "
+                   "WHERE x.empleado_id = %s AND x.documento_id = %s", (emp_id, doc_id))
+    fila = cursor.fetchone()
+    cursor.execute("SELECT COUNT(*) AS n FROM archivos WHERE empleado_id = %s AND documento_id = %s", (emp_id, doc_id))
+    aprobados = cursor.fetchone()["n"]
+    cursor.execute("SELECT COUNT(*) AS n FROM envios_documento WHERE empleado_id = %s AND documento_id = %s "
+                   "AND estado = 'pendiente'", (emp_id, doc_id))
+    pendientes = cursor.fetchone()["n"]
+    if fila is None:
+        cursor.close()
+        conexion.close()
+        abort(404)
+    if aprobados == 0 or pendientes > 0 or fila["resubida"]:
+        cursor.close()
+        conexion.close()
+        flash("Ese documento no necesita habilitación (aún no está aprobado, está en revisión o ya está habilitado).",
+              "error")
+        return volver_a_documentos(emp_id)
+    cursor.execute("UPDATE expediente SET resubida = 1 WHERE empleado_id = %s AND documento_id = %s", (emp_id, doc_id))
+    registrar_cambios(cursor, emp_id, "documento", [(fila["nombre"], "Aprobado", "Nueva subida habilitada por RRHH")])
+    conexion.commit()
+    cursor.close()
+    conexion.close()
+    flash("Nueva subida habilitada para %s. La versión aprobada sigue vigente hasta que se apruebe la nueva." %
+          fila["nombre"], "ok")
+    return volver_a_documentos(emp_id)
 
 
 # ---------- Errores ----------

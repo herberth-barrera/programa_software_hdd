@@ -36,7 +36,7 @@
         </div>
       </div>
       <div class="form-pie">
-        <button type="submit"><svg class="ico"><use href="#i-upload"/></svg>Subir documento</button>
+        <button type="submit"><svg class="ico"><use href="#i-upload"/></svg>Enviar a revisión</button>
         <a class="boton secundario" href="/mi/expediente">Cancelar</a>
       </div>
     </form>
@@ -46,12 +46,14 @@
     <ul>
       <li>Formato permitido: <strong>solo PDF</strong>.</li>
       <li>Tamaño máximo: <strong>{{ limite_texto }}</strong>.</li>
-      <li>Si el documento ya existe, se guarda como una <strong>versión nueva</strong> y la anterior se conserva.</li>
+      <li>Tu archivo queda <strong>pendiente de aprobación</strong>: RRHH lo revisa y lo aprueba o lo rechaza con un motivo.</li>
+      <li>Mientras un documento esté en revisión no puedes subir otro archivo para ese documento.</li>
+      <li>Un documento aprobado solo se puede reemplazar cuando RRHH habilita una nueva subida.</li>
       <li>Solo puedes subir los documentos que RRHH te solicitó.</li>
       <li>El <strong>DUI</strong> exige fecha de vencimiento; en los demás documentos es opcional.</li>
       <li>RRHH puede ver y descargar tus documentos, pero no puede subirlos ni reemplazarlos.</li>
     </ul>
-    <p class="ayuda sep-top">El archivo se guarda dentro de la base de datos (BLOB), en pedazos de 256 KB.</p>
+    <p class="ayuda sep-top">Al ser aprobado, el archivo se guarda en la base de datos (BLOB), en pedazos de 256 KB.</p>
   </div>
 </div>
 {% endblock %}
