@@ -31,7 +31,7 @@ El área de Talento Humano necesita saber, en cualquier momento, qué empleados 
 |---|---|
 | Documentos por expediente | 12 tipos de documento por empleado |
 | Tamaño máximo por archivo | 1 GB, almacenado como BLOB en MySQL |
-| Formato admitido | Solo PDF |
+| Formato admitido | PDF o Word (`.docx`, `.doc`); sin macros |
 | Acceso | Empleados con código y contraseña; RRHH con cuenta de Microsoft 365 |
 | Códigos de empleado | Automáticos y únicos (`HDD-0001`, `HDD-0002`...) |
 | Sucursales | Escalón, Santa Elena y Colonia Médica |
@@ -68,7 +68,8 @@ Contraseña inicial de los empleados: `123456789`. El sistema obliga a cambiarla
 - En el listado de empleados, una insignia **«N por revisar»** avisa qué perfiles tienen documentos esperando.
 - Portal del empleado con su avance, el estado de cada documento y botón de subida con **arrastrar y soltar**, validación inmediata y barra de progreso.
 - **Checklist automático**: el documento se marca como entregado en cuanto RRHH aprueba lo que el empleado subió; nadie lo marca a mano.
-- **Vista previa** de los PDF en una ventana flotante, sin descargarlos.
+- **Vista previa** de los PDF en una ventana flotante, sin descargarlos. Los Word (`.docx`, `.doc`) se descargan para abrirlos.
+- **Archivos Word:** se revisan y aprueban igual que un PDF, pero no se unen al expediente consolidado; este los lista en su índice como «Word, no incluido».
 - **Expediente consolidado**: RRHH descarga un único PDF con portada, índice, marcadores y la versión más reciente de cada documento (se habilita cuando están todos los solicitados al empleado).
 - **Control de versiones**: subir un documento nunca reemplaza al anterior; se conserva todo el historial.
 - Estado automático por documento: *Vigente*, *Vencido* o *Versión anterior*, con aviso de días para el vencimiento.
@@ -241,15 +242,15 @@ Relaciones e integridad:
 ## Gestión de archivos
 - Solo el **empleado** sube archivos; RRHH los revisa y decide. Un archivo subido espera en `pendientes/` con un **nombre aleatorio** de 32 caracteres (el nombre original solo se guarda como dato) y fuera de `static/`, por lo que no tiene URL pública; solo se sirve por `/envios/<id>/ver|descargar` a RRHH o a su dueño. Si algo falla al guardar, se borra el temporal para no dejar archivos huérfanos.
 - El formulario usa `method="POST"` y `enctype="multipart/form-data"`; Flask recibe el archivo con `request.files`.
-- **Validaciones:** documento seleccionado, archivo presente, extensión `.pdf`, contenido realmente PDF (firma `%PDF-`, no solo la extensión), archivo no vacío, tamaño máximo de 1 GB, fecha de vencimiento obligatoria para el DUI y fecha válida. Se verifican en el navegador y de nuevo en el servidor.
+- **Validaciones:** documento seleccionado, archivo presente, extensión `.pdf`, `.docx` o `.doc`, contenido real según la extensión (PDF: firma `%PDF-`; `.docx`: paquete ZIP con `[Content_Types].xml` y `word/document.xml`, sin `vbaProject.bin` (macros); `.doc`: cabecera OLE), no solo la extensión, archivo no vacío, tamaño máximo de 1 GB, fecha de vencimiento obligatoria para el DUI y fecha válida. Se verifican en el navegador y de nuevo en el servidor.
 - **Versionado:** la versión siguiente se calcula con `SELECT MAX(version)`; la primera es 1.
 - **Almacenamiento:** el primer bloque de 256 KB se guarda en `archivos.contenido` y el resto, en `archivo_partes`.
 - **Estados** (decididos con `if/elif/else`):
   - *Versión anterior*: existe otra más reciente del mismo documento.
   - *Vencido*: es la versión más reciente y su fecha de vencimiento ya pasó.
   - *Vigente*: es la versión más reciente y no está vencida.
-- **Vista previa:** `/archivos/<id>/ver` sirve el PDF en línea dentro de una ventana flotante. Solo se previsualiza lo que realmente es PDF.
-- **Expediente consolidado:** se arma con la versión más reciente de cada uno de los 12 documentos, precedida de una portada con los datos del empleado y un índice con número de página; incluye marcadores. Si un PDF está dañado o protegido con contraseña, el sistema indica cuál.
+- **Vista previa:** `/archivos/<id>/ver` sirve el PDF en línea dentro de una ventana flotante. Solo se previsualiza lo que realmente es PDF; los Word responden 415 y se descargan.
+- **Expediente consolidado:** se arma con la versión más reciente de cada uno de los 12 documentos, precedida de una portada con los datos del empleado y un índice con número de página; incluye marcadores. Si un PDF está dañado o protegido con contraseña, el sistema indica cuál. Los documentos Word aprobados quedan fuera del PDF y se anotan en la portada.
 - Los archivos Word que se hayan subido antes de esta versión se conservan y se pueden descargar, pero no se previsualizan ni se incluyen en el expediente consolidado.
 - Un archivo de 1 GB requiere tiempo de subida y espacio libre en el disco donde XAMPP guarda sus datos.
 - Se recomienda trabajar solo con documentos de prueba, nunca con documentos personales reales.
@@ -310,7 +311,7 @@ El registro se escribe en la misma transacción que el cambio: si el cambio fall
 | `/mi/expediente` | GET | Avance, documentos y pendientes |
 | `/mi/perfil` | GET, POST | Edición de fecha de nacimiento, estado civil y dirección |
 | `/mi/historial` | GET | Historial de su perfil |
-| `/mi/subir` | GET, POST | Envío de un documento PDF a revisión |
+| `/mi/subir` | GET, POST | Envío de un documento (PDF o Word) a revisión |
 | `/cuenta/password` | GET, POST | Cambio de contraseña |
 
 **Compartidas (RRHH y dueño del archivo)**

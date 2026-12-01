@@ -19,6 +19,7 @@
     {% endif %}
   </div>
 </div>
+{% if expediente_listo and r.en_word %}<p class="ayuda nota-word">{{ r.en_word }} documento(s) aprobado(s) están en Word: no se unen al PDF consolidado, que los lista en su índice. Descárgalos por separado desde "Documentos aprobados".</p>{% endif %}
 
 <div class="kpis">
   <div class="kpi"><div class="flexa"><span class="kpi-txt">Expediente digital</span><span class="kpi-num">{{ r.subidos }} de {{ r.total }}</span><progress class="azul" max="{{ r.total }}" value="{{ r.subidos }}"></progress></div></div>
@@ -99,14 +100,15 @@
   {% for e in por_revisar %}
   <section class="card doc revisar">
     <header class="doc-cab">
-      <span class="tipo pdf">PDF</span>
+      <span class="tipo {{ e.tipo }}">{{ e.etiqueta }}</span>
       <div class="doc-tit">
         <h3>{{ e.documento }}</h3>
         <span class="peq">{{ e.nombre_original }} · {{ e.tamano_txt }} · Enviado {{ e.fecha_envio|fecha_hora }}{% if e.fecha_vencimiento %} · Vence {{ e.fecha_vencimiento|fecha }}{% endif %}</span>
       </div>
       <span class="badge incompleto">Pendiente de aprobación</span>
       <div class="acciones">
-        <button type="button" class="chico suave" data-ver="/envios/{{ e.id }}/ver" data-titulo="{{ e.documento }} (por revisar)"><svg class="ico"><use href="#i-eye"/></svg>Ver</button>
+        {% if e.es_pdf %}<button type="button" class="chico suave" data-ver="/envios/{{ e.id }}/ver" data-titulo="{{ e.documento }} (por revisar)"><svg class="ico"><use href="#i-eye"/></svg>Ver</button>{% endif %}
+        <a class="boton chico suave" href="/envios/{{ e.id }}/descargar"><svg class="ico"><use href="#i-download"/></svg>{{ 'Descargar' if e.es_pdf else 'Descargar para revisar' }}</a>
         <form method="POST" action="/empleados/{{ empleado.id }}/envios/{{ e.id }}/aprobar" class="inline">
           {{ campo_csrf() }}<button type="submit" class="chico"><svg class="ico"><use href="#i-check"/></svg>Aprobar</button>
         </form>

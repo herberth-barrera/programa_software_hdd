@@ -6,6 +6,7 @@ import socket
 import tempfile
 import time
 import uuid
+import zipfile
 from datetime import datetime, date, timedelta
 from urllib.parse import quote
 
@@ -61,7 +62,12 @@ CAMPOS_EMPLEADO = ["fecha_nacimiento", "estado_civil", "direccion"]
 PREFIJO_CODIGO = "HDD-"
 
 # Subir Archivos (solo PDF)
-EXTENSIONES_PERMITIDAS = (".pdf",)
+EXTENSIONES_PERMITIDAS = (".pdf", ".docx", ".doc")
+TIPOS_MIME = {".pdf": "application/pdf",
+              ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              ".doc": "application/msword"}
+FIRMA_DOC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"      # cabecera de los archivos Word antiguos (.doc)
+TEXTO_FORMATOS = "PDF o Word (.docx, .doc)"
 MAX_BYTES = 1024 ** 3          # 1 GB por documento
 TAMANO_PARTE = 256 * 1024      # cada pedazo que se guarda en la base de datos
 # Carpeta privada (fuera de static) donde esperan los documentos hasta que RRHH los aprueba o rechaza
@@ -308,6 +314,47 @@ def texto_dias(n):
     return "1 día" if n == 1 else "%d días" % n
 
 
+def tipo_archivo(nombre):
+    """(clase CSS, etiqueta) según la extensión del archivo."""
+    extension = os.path.splitext(nombre or "")[1].lower()
+    if extension == ".pdf":
+        return "pdf", "PDF"
+    if extension == ".docx":
+        return "word", "DOCX"
+    return "word", "DOC"
+
+
+def mime_de(nombre):
+    return TIPOS_MIME.get(os.path.splitext(nombre or "")[1].lower(), "application/octet-stream")
+
+
+def revisar_contenido(flujo, extension):
+    """Comprueba que el contenido real coincida con la extensión. Devuelve "" si está bien o el mensaje de error.
+    Del .docx solo se lee la lista de sus partes (nunca se descomprime), y se rechaza si trae macros."""
+    flujo.seek(0)
+    cabecera = flujo.read(8)
+    flujo.seek(0)
+    if extension == ".pdf":
+        return "" if cabecera[:5] == b"%PDF-" else "El archivo no es un PDF válido. Verifica que no esté dañado."
+    if extension == ".doc":
+        return "" if cabecera == FIRMA_DOC else \
+            "El archivo no es un documento de Word válido (.doc). Verifica que no esté dañado."
+    if extension == ".docx":
+        try:
+            with zipfile.ZipFile(flujo) as paquete:
+                partes = {p.lower() for p in paquete.namelist()}
+        except (zipfile.BadZipFile, OSError, ValueError, RuntimeError):
+            return "El archivo no es un documento de Word válido (.docx). Verifica que no esté dañado."
+        finally:
+            flujo.seek(0)
+        if "[content_types].xml" not in partes or "word/document.xml" not in partes:
+            return "El archivo no es un documento de Word válido (.docx). Verifica que no esté dañado."
+        if any(p.endswith("vbaproject.bin") for p in partes):
+            return "El documento contiene macros y no se permite. Guárdalo como .docx sin macros."
+        return ""
+    return "Formato no permitido."
+
+
 def ruta_pendiente(interno):
     """Ruta del archivo temporal. Solo acepta el nombre aleatorio que genera el sistema."""
     if not interno or not re.fullmatch(r"[0-9a-f]{32}", interno):
@@ -364,6 +411,8 @@ def envios_vigentes(cursor, emp_id, ids_documentos):
     for doc_id, fila in ultimo.items():
         if doc_id in ids_documentos and fila["estado"] in ("pendiente", "rechazado"):
             fila["tamano_txt"] = formato_tamano(fila["tamano"])
+            fila["tipo"], fila["etiqueta"] = tipo_archivo(fila["nombre_original"])
+            fila["es_pdf"] = fila["tipo"] == "pdf"
             vigentes[doc_id] = fila
     return vigentes
 
@@ -406,10 +455,11 @@ def datos_documentos(cursor, emp_id):
             elif vence is not None:
                 aviso = "Vence en " + texto_dias((vence - hoy).days)
             vigentes = vigentes + 1
-        es_pdf = os.path.splitext(fila["nombre_original"])[1].lower() == ".pdf"
+        tipo, etiqueta = tipo_archivo(fila["nombre_original"])
+        es_pdf = tipo == "pdf"
         item = {"datos": fila, "estado": estado, "clase": clase, "aviso": aviso,
                 "tamano": formato_tamano(fila["tamano"]), "es_pdf": es_pdf,
-                "tipo": "pdf" if es_pdf else "word", "etiqueta": "PDF" if es_pdf else "DOC"}
+                "tipo": tipo, "etiqueta": etiqueta}
         if es_ultima:
             grupo = {"documento_id": fila["documento_id"], "nombre": fila["documento"],
                      "ultima": item, "versiones": [item]}
@@ -449,6 +499,7 @@ def datos_documentos(cursor, emp_id):
     por_revisar.sort(key=lambda e: e["id"])
     resumen_archivos = {"subidos": len(grupos), "total": len(todos), "vigentes": vigentes,
                         "vencidos": vencidos, "pendientes": len(pendientes), "en_revision": len(por_revisar),
+                        "en_word": len([g for g in grupos if not g["ultima"]["es_pdf"]]),
                         "rechazados": len([c for c in checklist if c["estado"] == "rechazado"])}
     return grupos, checklist, pendientes, resumen_archivos, por_revisar
 
@@ -939,8 +990,11 @@ def descargar_expediente(emp_id):
     carpeta = tempfile.mkdtemp(prefix="hdd_expediente_")
     try:
         for archivo in archivos:
-            archivo["ruta"] = os.path.join(carpeta, "doc_%d.pdf" % archivo["id"])
-            volcar_archivo(archivo["id"], archivo["ruta"])
+            # Los documentos Word no se pueden unir a un PDF: quedan fuera y se anotan en la portada
+            archivo["incluir"] = tipo_archivo(archivo["nombre_original"])[0] == "pdf"
+            if archivo["incluir"]:
+                archivo["ruta"] = os.path.join(carpeta, "doc_%d.pdf" % archivo["id"])
+                volcar_archivo(archivo["id"], archivo["ruta"])
         destino = os.path.join(carpeta, "expediente.pdf")
         construir_expediente(empleado, archivos, destino, session.get("correo", "RRHH"),
                              logo=os.path.join(CARPETA, "static", "logo.png"))
@@ -956,7 +1010,11 @@ def descargar_expediente(emp_id):
         conexion.close()
         raise
 
-    registrar_cambios(cursor, emp_id, "expediente", [("Expediente consolidado", "", "Generado en PDF por RRHH")])
+    en_word = len([a for a in archivos if not a["incluir"]])
+    detalle = "Generado en PDF por RRHH"
+    if en_word:
+        detalle += " (%d documento(s) Word no incluidos)" % en_word
+    registrar_cambios(cursor, emp_id, "expediente", [("Expediente consolidado", "", detalle)])
     conexion.commit()
     cursor.close()
     conexion.close()
@@ -1098,7 +1156,6 @@ def subir():
         archivo = request.files.get("archivo")
         nombre = ""
         tamano = 0
-        firma = b""
         if archivo is not None and archivo.filename:
             # Solo el nombre, sin carpetas
             nombre = archivo.filename.replace("\\", "/").split("/")[-1].strip()[:255]
@@ -1106,9 +1163,10 @@ def subir():
             archivo.stream.seek(0, os.SEEK_END)
             tamano = archivo.stream.tell()
             archivo.stream.seek(0)
-            firma = archivo.stream.read(5)
-            archivo.stream.seek(0)
         extension = os.path.splitext(nombre)[1].lower()
+        error_contenido = ""
+        if nombre and extension in EXTENSIONES_PERMITIDAS and 0 < tamano <= MAX_BYTES:
+            error_contenido = revisar_contenido(archivo.stream, extension)
 
         documento = None
         for d in documentos_post:
@@ -1122,13 +1180,13 @@ def subir():
         elif nombre == "":
             error = "Selecciona un archivo."
         elif extension not in EXTENSIONES_PERMITIDAS:
-            error = "Solo se permiten archivos PDF."
+            error = "Solo se permiten archivos PDF o Word (.docx, .doc)."
         elif tamano == 0:
             error = "El archivo está vacío."
         elif tamano > MAX_BYTES:
             error = "El archivo supera el tamaño máximo de %s." % formato_tamano(MAX_BYTES)
-        elif firma != b"%PDF-":
-            error = "El archivo no es un PDF válido. Verifica que no esté dañado."
+        elif error_contenido:
+            error = error_contenido
         elif documento["requiere_vencimiento"] and datos["fecha_vencimiento"] == "":
             error = "Este documento requiere fecha de vencimiento."
         elif not vencimiento_valido:
@@ -1143,7 +1201,7 @@ def subir():
             elif not estado["puede_subir"]:
                 error = "Este documento ya fue aprobado. RRHH debe habilitar una nueva subida."
         if documento is not None and error == "" and nombre and extension in EXTENSIONES_PERMITIDAS \
-                and 0 < tamano <= MAX_BYTES and firma == b"%PDF-" and vencimiento_valido \
+                and 0 < tamano <= MAX_BYTES and not error_contenido and vencimiento_valido \
                 and not (documento["requiere_vencimiento"] and datos["fecha_vencimiento"] == ""):
             # El archivo espera en la carpeta privada; no entra a la base hasta que RRHH lo apruebe
             os.makedirs(PENDIENTES, exist_ok=True)
@@ -1227,7 +1285,7 @@ def enviar_archivo(archivo_id, en_linea):
             con.close()
 
     cuerpo = leer_partes() if hay_partes else primera
-    respuesta = Response(cuerpo, mimetype="application/pdf" if es_pdf else "application/octet-stream")
+    respuesta = Response(cuerpo, mimetype="application/pdf" if es_pdf else mime_de(nombre))
     disposicion = "inline" if en_linea else "attachment"
     respuesta.headers["Content-Disposition"] = "%s; filename*=UTF-8''%s" % (disposicion, quote(nombre))
     respuesta.headers["Content-Length"] = str(fila["tamano"])
@@ -1279,7 +1337,10 @@ def enviar_envio(envio_id, en_linea):
     ruta = ruta_pendiente(envio["ruta"])
     if envio["estado"] != "pendiente" or not ruta or not os.path.isfile(ruta):
         abort(404)
-    respuesta = send_file(ruta, mimetype="application/pdf", conditional=False)
+    es_pdf = tipo_archivo(envio["nombre_original"])[0] == "pdf"
+    if en_linea and not es_pdf:
+        abort(415)           # los Word no tienen vista previa: solo se descargan
+    respuesta = send_file(ruta, mimetype=mime_de(envio["nombre_original"]), conditional=False)
     disposicion = "inline" if en_linea else "attachment"
     respuesta.headers["Content-Disposition"] = "%s; filename*=UTF-8''%s" % (disposicion, quote(envio["nombre_original"]))
     respuesta.headers["Cache-Control"] = "no-store"

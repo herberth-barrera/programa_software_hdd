@@ -74,8 +74,10 @@ def _portada(empleado, archivos, paginas, primera, generado_por, logo):
     filas = [["N.º", "Documento", "Versión", "Archivo", "Pág."]]
     pagina = primera
     for i, archivo in enumerate(archivos, start=1):
+        incluido = archivo.get("incluir", True)
+        nombre = archivo["nombre_original"] if incluido else archivo["nombre_original"] + " (Word, no incluido)"
         filas.append([str(i), Paragraph(archivo["documento"], estilos["celda"]), "v%d" % archivo["version"],
-                      Paragraph(archivo["nombre_original"], estilos["celda"]), str(pagina)])
+                      Paragraph(nombre, estilos["celda"]), str(pagina) if incluido else "-"])
         pagina += paginas[i - 1]
     indice = Table(filas, colWidths=[12 * mm, 66 * mm, 18 * mm, 62 * mm, 12 * mm], repeatRows=1)
     indice.setStyle(TableStyle([
@@ -87,6 +89,11 @@ def _portada(empleado, archivos, paginas, primera, generado_por, logo):
     ]))
     historia.append(indice)
     historia.append(Spacer(1, 8 * mm))
+    if any(not a.get("incluir", True) for a in archivos):
+        historia.append(Paragraph(
+            "Los documentos marcados como «Word, no incluido» están aprobados en el sistema pero no se pueden unir a este PDF. "
+            "Se descargan por separado desde el perfil del colaborador.", estilos["pie"]))
+        historia.append(Spacer(1, 3 * mm))
     historia.append(Paragraph(
         "Generado el %s por %s. Contiene la versión más reciente de cada documento subido por el colaborador. "
         "Documento de uso interno." % (datetime.now().strftime("%d/%m/%Y %H:%M"), generado_por), estilos["pie"]))
@@ -100,6 +107,10 @@ def construir_expediente(empleado, archivos, destino, generado_por, logo=None):
     lectores = []
     paginas = []
     for archivo in archivos:
+        if not archivo.get("incluir", True):      # p. ej. un Word: no se puede unir a un PDF
+            lectores.append(None)
+            paginas.append(0)
+            continue
         lector, cuantas = _abrir(archivo)
         lectores.append(lector)
         paginas.append(cuantas)
@@ -112,6 +123,8 @@ def construir_expediente(empleado, archivos, destino, generado_por, logo=None):
     escritor = PdfWriter()
     escritor.append(portada)
     for archivo, lector in zip(archivos, lectores):
+        if lector is None:
+            continue
         inicio = len(escritor.pages)
         escritor.append(lector)
         escritor.add_outline_item("%s (v%d)" % (archivo["documento"], archivo["version"]), inicio)
