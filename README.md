@@ -12,7 +12,7 @@ Sistema web interno para la gestión del expediente documental del personal del 
 3. [Funcionalidades](#funcionalidades)
 4. [Arquitectura y tecnologías](#arquitectura-y-tecnologías)
 5. [Instalación y ejecución](#instalación-y-ejecución)
-6. [Acceso con Microsoft 365 (RRHH)](#acceso-con-microsoft-365-rrhh)
+6. [Acceso con Microsoft 365 (RRHH)](#acceso-con-microsoft-365-rrhh) y [con usuario y contraseña](#acceso-de-rrhh-con-usuario-y-contraseña)
 7. [Actualizar una base de datos existente](#actualizar-una-base-de-datos-existente)
 8. [Estructura del proyecto](#estructura-del-proyecto)
 9. [Modelo de datos](#modelo-de-datos)
@@ -32,7 +32,7 @@ El área de Talento Humano necesita saber, en cualquier momento, qué empleados 
 | Documentos por expediente | 12 tipos de documento por empleado |
 | Tamaño máximo por archivo | 1 GB, almacenado como BLOB en MySQL |
 | Formato admitido | PDF o Word (`.docx`, `.doc`); sin macros |
-| Acceso | Empleados con código y contraseña; RRHH con cuenta de Microsoft 365 |
+| Acceso | Empleados con código y contraseña; RRHH con cuenta de Microsoft 365 o con un usuario y contraseña de RRHH |
 | Códigos de empleado | Automáticos y únicos (`HDD-0001`, `HDD-0002`...) |
 | Sucursales | Escalón, Santa Elena y Colonia Médica |
 
@@ -137,6 +137,20 @@ Conexión a la base de datos: usuario `root` sin contraseña (valores por defect
 | *El acceso con Microsoft aún no está configurado* | Falta el archivo `.env` o alguno de sus valores | Completar `.env` y reiniciar la aplicación |
 | Microsoft muestra un error de *redirect URI* | Se entró por `127.0.0.1` o el URI registrado no coincide | Entrar por `http://localhost:5000` y revisar el URI en Entra |
 
+## Acceso de RRHH con usuario y contraseña
+
+Además de Microsoft 365, RRHH puede entrar con una cuenta genérica. El usuario y la contraseña se definen **solo en el archivo `.env`** (local y del servidor), nunca en el código ni en GitHub:
+
+```
+RRHH_USUARIO=RRHH-0001
+RRHH_PASSWORD=la-contraseña-elegida
+```
+
+- Si esas dos variables están vacías, el formulario no aparece y solo queda Microsoft 365.
+- La contraseña se compara con un hash y la comprobación tarda lo mismo si falla el usuario o la contraseña.
+- Tras 5 intentos fallidos seguidos este acceso se bloquea 10 minutos; Microsoft 365 sigue disponible.
+- Conviene usar una contraseña larga y cambiarla si se comparte o se sospecha que se filtró (se cambia en el `.env` y se reinicia el sitio).
+
 ## Acceso con Microsoft 365 (RRHH)
 
 RRHH ingresa con su cuenta institucional. La contraseña de Microsoft nunca pasa por este sistema: Microsoft devuelve la identidad ya verificada y la aplicación comprueba que la cuenta pertenezca al directorio autorizado y termine en `@keyinstitute.edu.sv` (valor configurable en `RRHH_DOMINIO`). Cualquier cuenta de ese dominio entra como RRHH.
@@ -195,7 +209,7 @@ Para vaciar los documentos de prueba hay un script aparte, `limpiar_documentos.s
 ├── README.md
 ├── templates/
 │   ├── base.html            Estructura común: menú según el rol, logo y mensajes
-│   ├── login.html           Inicio de sesión (empleado / RRHH con Microsoft)
+│   ├── login.html           Inicio de sesión (empleado / RRHH con Microsoft o usuario)
 │   ├── cambiar_password.html
 │   ├── empleados.html       Panel de RRHH: indicadores y listado
 │   ├── perfil_rrhh.html     Perfil para RRHH: datos, documentos e historial
@@ -226,7 +240,7 @@ Base de datos `hospital_hdd`.
 |---|---|---|
 | `secuencia_codigos` | Contador de códigos de empleado; solo avanza | `nombre` (PK), `ultimo` |
 | `empleados` | Perfil del colaborador | `id` (PK), `codigo` (único), `nombre`, `puesto`, `area`, `sucursal`, `estado`, `fecha_ingreso`, `fecha_nacimiento`, `estado_civil`, `direccion` |
-| `usuarios` | Cuenta de acceso de cada empleado (RRHH entra con Microsoft y no tiene fila) | `id` (PK), `empleado_id` (FK, único), `password_hash`, `debe_cambiar`, `intentos_fallidos`, `bloqueado_hasta`, `ultimo_acceso` |
+| `usuarios` | Cuenta de acceso de cada empleado (RRHH entra con Microsoft o con su usuario del `.env` y no tiene fila) | `id` (PK), `empleado_id` (FK, único), `password_hash`, `debe_cambiar`, `intentos_fallidos`, `bloqueado_hasta`, `ultimo_acceso` |
 | `historial_cambios` | Bitácora de cambios por perfil (solo se agregan filas) | `id` (PK), `empleado_id` (FK), `lote`, `actor`, `rol_actor`, `tipo`, `campo`, `valor_anterior`, `valor_nuevo`, `fecha` |
 | `documentos` | Catálogo de documentos requeridos | `id` (PK), `nombre`, `requiere_vencimiento` |
 | `expediente` | Documentos que RRHH le solicita a cada empleado: una fila = un documento solicitado (`entregado` ya no se usa; el avance sale de los archivos) | `empleado_id` (PK, FK), `documento_id` (PK, FK), `entregado`, `resubida` (1 = RRHH habilitó una nueva subida) |
@@ -276,7 +290,7 @@ El registro se escribe en la misma transacción que el cambio: si el cambio fall
 - Las contraseñas se guardan con hash; bloqueo temporal tras 5 intentos fallidos; cambio obligatorio de la contraseña inicial.
 - Los datos que un empleado envíe fuera de los tres campos permitidos se ignoran en el servidor.
 - Las respuestas no se guardan en caché del navegador, para que al cerrar sesión no se pueda volver atrás y ver datos.
-- El secreto de Microsoft y la clave de sesión viven en `.env`, fuera del repositorio.
+- El secreto de Microsoft, la clave de sesión y la contraseña de RRHH viven en `.env`, fuera del repositorio.
 
 ## Rutas del sistema
 
@@ -286,6 +300,7 @@ El registro se escribe en la misma transacción que el cambio: si el cambio fall
 |---|---|---|
 | `/login` | GET, POST | Inicio de sesión de empleados y acceso a RRHH |
 | `/auth/microsoft` y `/auth/microsoft/callback` | GET | Inicio de sesión de RRHH con Microsoft 365 |
+| `/login/rrhh` | POST | Inicio de sesión de RRHH con usuario y contraseña (si están en `.env`) |
 
 **Recursos Humanos**
 

@@ -22,14 +22,26 @@
       <p class="ayuda sep-top">Si es tu primer ingreso, tu contraseña inicial es <strong>123456789</strong>. El sistema te pedirá cambiarla.</p>
     </form>
     {% else %}
-    <p class="ayuda sep">El personal de Recursos Humanos ingresa con su cuenta institucional de Microsoft 365.</p>
+    <p class="ayuda sep">El personal de Recursos Humanos ingresa con su cuenta institucional de Microsoft 365 o con el usuario de RRHH.</p>
     {% if microsoft_listo %}
     <a class="boton microsoft ancho" href="/auth/microsoft">
       <svg class="ms" viewBox="0 0 21 21" aria-hidden="true"><rect width="10" height="10" fill="#f25022"/><rect x="11" width="10" height="10" fill="#7fba00"/><rect y="11" width="10" height="10" fill="#00a4ef"/><rect x="11" y="11" width="10" height="10" fill="#ffb900"/></svg>
       Iniciar sesión con Microsoft
     </a>
     {% else %}
-    <p class="aviso">El acceso con Microsoft aún no está configurado. Revisa el archivo <code>.env</code> (ver README).</p>
+    {% if not rrhh_local_listo %}<p class="aviso">El acceso con Microsoft aún no está configurado. Revisa el archivo <code>.env</code> (ver README).</p>{% endif %}
+    {% endif %}
+    {% if rrhh_local_listo %}
+    {% if microsoft_listo %}<p class="separador-o"><span>o con usuario y contraseña</span></p>{% endif %}
+    {% if error_rrhh %}<p class="error">{{ error_rrhh }}</p>{% endif %}
+    <form method="POST" action="/login/rrhh" autocomplete="off">
+      {{ campo_csrf() }}
+      <label for="usuario">Usuario de RRHH</label>
+      <input type="text" id="usuario" name="usuario" value="{{ usuario_rrhh }}" placeholder="RRHH-0001" {% if error_rrhh %}autofocus{% endif %} required>
+      <label for="password_rrhh">Contraseña</label>
+      <input type="password" id="password_rrhh" name="password" required>
+      <button type="submit" class="ancho"><svg class="ico"><use href="#i-lock"/></svg>Ingresar como RRHH</button>
+    </form>
     {% endif %}
     {% endif %}
   </section>

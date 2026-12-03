@@ -81,7 +81,7 @@ SERVICIOS = [("Apache", "127.0.0.1", 80), ("MySQL", "127.0.0.1", 3306)]
 _cache_servicios = {"hora": 0.0, "caidos": []}
 
 # Rutas que se pueden abrir sin haber iniciado sesión
-PUBLICAS = {"static", "login", "microsoft_inicio", "microsoft_callback"}
+PUBLICAS = {"static", "login", "login_rrhh", "microsoft_inicio", "microsoft_callback"}
 
 
 def conectar():
@@ -580,7 +580,27 @@ def login():
         cursor.close()
         conexion.close()
     return render_template("login.html", acceso=acceso, error=error, codigo=codigo,
-                           microsoft_listo=seg.config_microsoft() is not None)
+                           microsoft_listo=seg.config_microsoft() is not None,
+                           rrhh_local_listo=seg.config_rrhh_local() is not None, error_rrhh="", usuario_rrhh="")
+
+
+@app.route("/login/rrhh", methods=["POST"])
+def login_rrhh():
+    """Acceso de RRHH con usuario y contraseña genéricos (alternativa a Microsoft 365)."""
+    cfg = seg.config_rrhh_local()
+    usuario = request.form.get("usuario", "").strip().upper()
+    if cfg is None:
+        flash("El acceso con usuario y contraseña de RRHH no está configurado en el archivo .env.", "error")
+        return redirect("/login?acceso=rrhh")
+    correcto, mensaje = seg.validar_rrhh_local(cfg, usuario, request.form.get("password", ""))
+    if not correcto:
+        return render_template("login.html", acceso="rrhh", error="", codigo="",
+                               microsoft_listo=seg.config_microsoft() is not None,
+                               rrhh_local_listo=True, error_rrhh=mensaje, usuario_rrhh=usuario)
+    session.clear()
+    session.permanent = True
+    session.update(rol="rrhh", correo=cfg["usuario"], nombre="Recursos Humanos", debe_cambiar=False)
+    return redirect("/empleados")
 
 
 @app.route("/auth/microsoft")

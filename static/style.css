@@ -362,3 +362,5 @@ button.suave:hover { background: #d9e5f7; }
 .dialogo textarea { width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; font: inherit; resize: vertical; box-sizing: border-box; }
 .dialogo .form-pie { margin-top: 16px; display: flex; gap: 10px; }
 .nota-word { margin: -6px 0 14px; padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: #8a5300; font-size: 13px; }
+.separador-o { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; color: var(--muted, #6b7a90); font-size: 13px; }
+.separador-o::before, .separador-o::after { content: ""; flex: 1; height: 1px; background: #dfe6f1; }

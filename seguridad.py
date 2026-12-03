@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from functools import wraps
 from urllib.parse import urlencode
@@ -47,6 +48,16 @@ def config_microsoft():
     return cfg
 
 
+def config_rrhh_local():
+    """Cuenta genérica de RRHH (usuario y contraseña) definida en el .env. None si no está configurada.
+    La contraseña vive solo en el .env del servidor: nunca se escribe en el código ni en GitHub."""
+    usuario = os.environ.get("RRHH_USUARIO", "").strip().upper()
+    clave = os.environ.get("RRHH_PASSWORD", "")
+    if not usuario or not clave:
+        return None
+    return {"usuario": usuario, "clave": clave}
+
+
 # ---------- Contraseñas ----------
 def hash_password(clave):
     return generate_password_hash(clave)
@@ -62,6 +73,35 @@ _HASH_RELLENO = generate_password_hash("relleno-sin-uso")
 
 def verificar_relleno(clave):
     check_password_hash(_HASH_RELLENO, clave)
+
+
+_HASH_RRHH = {"clave": None, "hash": None}
+_FALLOS_RRHH = {"intentos": 0, "hasta": 0.0}
+_CERROJO_RRHH = threading.Lock()
+
+
+def validar_rrhh_local(cfg, usuario, clave):
+    """Comprueba el acceso genérico de RRHH. Devuelve (True, "") o (False, mensaje).
+    Tras MAX_INTENTOS fallos seguidos se bloquea el acceso genérico unos minutos (Microsoft sigue disponible)."""
+    ahora = time.time()
+    with _CERROJO_RRHH:
+        if _FALLOS_RRHH["hasta"] > ahora:
+            minutos = int((_FALLOS_RRHH["hasta"] - ahora) // 60) + 1
+            return False, "Demasiados intentos fallidos. Intenta de nuevo en %d minuto(s)." % minutos
+        if _HASH_RRHH["clave"] != cfg["clave"]:
+            _HASH_RRHH["clave"] = cfg["clave"]
+            _HASH_RRHH["hash"] = generate_password_hash(cfg["clave"])
+        hash_guardado = _HASH_RRHH["hash"]
+    usuario_ok = hmac.compare_digest(usuario.encode("utf-8"), cfg["usuario"].encode("utf-8"))
+    clave_ok = check_password_hash(hash_guardado, clave)       # siempre se comprueba, para no revelar cuál falló
+    with _CERROJO_RRHH:
+        if usuario_ok and clave_ok:
+            _FALLOS_RRHH.update(intentos=0, hasta=0.0)
+            return True, ""
+        _FALLOS_RRHH["intentos"] += 1
+        if _FALLOS_RRHH["intentos"] >= MAX_INTENTOS:
+            _FALLOS_RRHH.update(intentos=0, hasta=time.time() + MINUTOS_BLOQUEO * 60)
+    return False, "El usuario o la contraseña no son correctos."
 
 
 def validar_password_nueva(nueva, codigo):
