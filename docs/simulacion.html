@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulación 3D Expedientes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* Mundo único: cristal esmerilado claro sobre degradado azul/durazno, igual que el sitio. Escena 3D con CSS (sin librerías). */
+:root{
+  color-scheme:light;
+  --navy:#0f2a5f; --azul:#2b9bff; --azul-2:#5cc0ff; --ok:#1f9d63; --warn:#d98200; --bad:#c8372d;
+  --texto:#13264b; --suave:#62718f;
+  --vidrio:rgba(255,255,255,.62); --vidrio-2:rgba(255,255,255,.86);
+  --borde:1px solid rgba(255,255,255,.9);
+  --sombra:0 12px 32px rgba(31,55,105,.12),0 2px 6px rgba(31,55,105,.06),inset 0 1px 0 rgba(255,255,255,.9);
+  --fuente:"Inter","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:#e8eef7}
+body{margin:0;font-family:var(--fuente);color:var(--texto);line-height:1.5;font-size:15px;min-height:100vh;
+  background:linear-gradient(135deg,#eef2f9 0%,#dde6f3 45%,#e9eef8 100%);background-attachment:fixed}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:
+  radial-gradient(560px 460px at 92% 4%,rgba(70,175,255,.42),transparent 70%),
+  radial-gradient(520px 460px at 4% 96%,rgba(255,190,160,.40),transparent 70%),
+  radial-gradient(460px 400px at 52% 55%,rgba(150,230,210,.26),transparent 70%)}
+.vidrio{background:var(--vidrio);border:var(--borde);box-shadow:var(--sombra);-webkit-backdrop-filter:blur(18px) saturate(170%);backdrop-filter:blur(18px) saturate(170%)}
+button{font:inherit;cursor:pointer}
+button:focus-visible,[tabindex]:focus-visible{outline:3px solid rgba(43,155,255,.55);outline-offset:2px}
+
+.pagina{max-width:1480px;margin:0 auto;padding:16px;display:grid;gap:16px}
+.cab{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;padding:4px 6px 0}
+.cab h1{margin:0;font-size:clamp(24px,3.4vw,34px);letter-spacing:-.6px;color:var(--navy);text-wrap:balance}
+.cab p{margin:4px 0 0;color:var(--suave);max-width:70ch}
+.etiqueta{font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:999px;color:var(--navy)}
+
+/* ---------- escenario ---------- */
+.escena{position:relative;height:clamp(460px,66vh,640px);border-radius:32px;overflow:hidden;perspective:1500px;perspective-origin:50% 38%;touch-action:none;cursor:grab;
+  background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(214,228,247,.5) 60%,rgba(255,255,255,.4));border:var(--borde);box-shadow:var(--sombra)}
+.escena.arrastra{cursor:grabbing}
+.escena::before{content:"";position:absolute;left:0;right:0;bottom:0;height:46%;pointer-events:none;background:linear-gradient(rgba(43,155,255,.10) 1px,transparent 1px) 0 0/100% 46px,linear-gradient(90deg,rgba(43,155,255,.10) 1px,transparent 1px) 0 0/70px 100%,linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.7))}
+.mundo{position:absolute;left:50%;top:46%;width:0;height:0;transform-style:preserve-3d}
+.mundo *{transform-style:preserve-3d}
+.suelo{position:absolute;left:-760px;top:-390px;width:1520px;height:780px;border-radius:40px;transform:translateY(214px) rotateX(90deg);
+  background:
+    linear-gradient(rgba(43,155,255,.16) 1px,transparent 1px) 0 0/60px 60px,
+    linear-gradient(90deg,rgba(43,155,255,.16) 1px,transparent 1px) 0 0/60px 60px,
+    radial-gradient(ellipse at 50% 50%,rgba(255,255,255,.95),rgba(205,222,246,.8));
+  border:2px solid rgba(255,255,255,.95);box-shadow:0 0 0 14px rgba(255,255,255,.25)}
+.camino{position:absolute;height:7px;border-radius:4px;opacity:.9;
+  background:repeating-linear-gradient(90deg,rgba(43,155,255,.85) 0 14px,transparent 14px 28px)}
+.camino.mal{background:repeating-linear-gradient(90deg,rgba(200,55,45,.8) 0 14px,transparent 14px 28px)}
+.marca{position:absolute;left:-90px;top:-90px;width:180px;height:180px;border-radius:50%;border:3px solid rgba(43,155,255,.45);background:radial-gradient(circle,rgba(43,155,255,.2),transparent 70%)}
+.est{position:absolute;left:0;top:0}
+
+/* cajas 3D */
+.caja{position:absolute}
+.caja>i{position:absolute;display:block;border:1px solid rgba(255,255,255,.85);overflow:hidden}
+.placa>i{background:linear-gradient(135deg,#fff,#cfdcf0)}
+.pantalla>i{background:linear-gradient(135deg,rgba(255,255,255,.96),rgba(214,232,255,.9))}
+.pantalla>i.c-b{background:linear-gradient(135deg,#c8d6ee,#9fb6dc)}
+.carpeta>i{background:linear-gradient(135deg,rgba(255,226,160,.95),rgba(255,190,90,.9))}
+.carpeta>i.c-t{background:linear-gradient(135deg,#fff0c8,#ffd27a)}
+.papelera>i{background:linear-gradient(135deg,rgba(255,205,200,.95),rgba(235,120,110,.9))}
+.papelera>i.c-t{background:linear-gradient(135deg,#ffd9d5,#ee8a80)}
+.papel>i{background:#fff;border-color:#c9d6ec}
+.papel>i.c-f{background:#fff}
+.libro>i{background:linear-gradient(135deg,#1d4796,#0f2a5f);border-color:rgba(255,255,255,.4)}
+.libro>i.c-r,.libro>i.c-t,.libro>i.c-u{background:repeating-linear-gradient(0deg,#fff 0 2px,#dfe7f5 2px 4px)}
+.msg>i{background:linear-gradient(135deg,#ff8f85,#c8372d);border-color:#ffd9d5}
+.disco{position:absolute;left:-84px;top:-84px;width:168px;height:168px;border-radius:50%;
+  background:radial-gradient(circle,var(--d1,#e9f4ff),var(--d2,#7fc3ff) 70%,var(--d3,#2b9bff));border:1px solid rgba(255,255,255,.9)}
+.disco.sep{background:radial-gradient(circle,#fff,#dbe9fb 80%);}
+.bd.brilla .disco{--d1:#e6fff1;--d2:#6fe0a6;--d3:#1f9d63;box-shadow:0 0 24px rgba(31,157,99,.7)}
+.sombra{position:absolute;left:-46px;top:-30px;width:92px;height:60px;border-radius:50%;background:radial-gradient(ellipse,rgba(15,42,95,.35),transparent 70%)}
+.pulso-car .c-f,.pulso-car .c-t{box-shadow:0 0 0 4px rgba(217,130,0,.4),0 0 30px rgba(217,130,0,.7)}
+.pulso-pap .caja>i{box-shadow:0 0 30px rgba(200,55,45,.85)}
+
+/* rótulos que siempre miran a la cámara */
+.ancla{position:absolute;left:0;top:0;width:0;height:0;transform:rotateY(calc(var(--ry) * -1)) rotateX(calc(var(--rx) * -1))}
+.rotulo{position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;text-align:center;padding:7px 14px;border-radius:16px;
+  background:rgba(255,255,255,.92);border:var(--borde);box-shadow:0 8px 22px rgba(31,55,105,.18);font-size:13px;font-weight:700;color:var(--navy);line-height:1.25}
+.rotulo small{display:block;font-weight:500;font-size:11.5px;color:var(--suave)}
+.rotulo.nombre-doc{font-size:12px;padding:4px 10px;border-radius:999px}
+
+/* interfaz dentro de las pantallas */
+.ui{position:absolute;inset:0;padding:12px 14px;font-size:12px;line-height:1.35;color:var(--texto)}
+.ui-cab{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #d5e1f4;padding-bottom:7px;margin-bottom:8px}
+.ui-cab b{font-size:13px;color:var(--navy)}
+.ui-cab span{font-size:11px;color:var(--suave);font-weight:600}
+.ui-fila{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.ui-fila b{font-size:12.5px}
+.chip{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;background:#e9eef7;color:#5f6f8a}
+.chip.warn{background:#fff0d6;color:#a76200}.chip.ok{background:#dcf3e8;color:#14724a}.chip.bad{background:#fde3e0;color:#b42e25}.chip.azul{background:#e1f0ff;color:#1d4796}
+.zona{border:2px dashed #9fc4f0;border-radius:12px;padding:10px;text-align:center;background:rgba(255,255,255,.6);min-height:78px;display:grid;place-content:center;gap:3px}
+.zona b{color:var(--navy)}
+.zona small{color:var(--suave);font-size:11px}
+.checks{display:grid;gap:4px;text-align:left;font-size:11.5px}
+.checks span{opacity:.25;transition:opacity .3s}.checks span.on{opacity:1;color:#14724a;font-weight:600}
+.btns{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.b{border:0;border-radius:999px;padding:6px 12px;font-weight:700;font-size:11.5px;background:#e9eef7;color:var(--navy)}
+.b.pri{background:linear-gradient(180deg,var(--azul-2),var(--azul));color:#fff}
+.b.neg{background:#fde3e0;color:#b42e25}
+.b.pulsa{animation:pulsa .8s ease-in-out infinite;box-shadow:0 0 0 3px rgba(43,155,255,.4)}
+.b.neg.pulsa{box-shadow:0 0 0 3px rgba(200,55,45,.4)}
+@keyframes pulsa{50%{transform:scale(1.1)}}
+.tarjeta-ui{background:#fff;border:1px solid #d5e1f4;border-radius:12px;padding:9px 10px;border-left:4px solid var(--warn)}
+.vacio{color:var(--suave);text-align:center;padding:22px 8px}
+.motivo{background:#fff;border:1px solid #f1c6c1;border-radius:10px;padding:8px;color:#8a2a22;min-height:50px;margin-top:6px}
+.prev{background:#fff;border:1px solid #d5e1f4;border-radius:10px;padding:8px;display:grid;gap:5px;margin-top:6px}
+.prev i{display:block;height:6px;border-radius:3px;background:#dfe7f5}
+.cara-carpeta{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-size:11px;font-weight:700;color:#6b4300;padding:8px}
+.cara-carpeta code{font-family:ui-monospace,Consolas,monospace;font-weight:600;font-size:10.5px}
+.cara-bd{font-size:11px}
+.cara-pap{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-size:11px;font-weight:700;color:#7a1f18}
+.papel-cab{height:20px;background:var(--tipo,#c8372d);color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center;letter-spacing:.6px}
+.papel-lin{display:grid;gap:6px;padding:8px}
+.papel-lin i{display:block;height:5px;border-radius:3px;background:#dbe3f1}
+.libro-tapa{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#fff;font-size:11px;font-weight:700;padding:6px}
+
+/* superposiciones */
+.sup{position:absolute;z-index:5;border-radius:22px}
+.leyenda{left:14px;top:14px;max-width:min(440px,calc(100% - 28px));padding:12px 16px}
+.leyenda small{display:block;font-weight:700;font-size:11.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--azul)}
+.leyenda b{display:block;font-size:16.5px;color:var(--navy);margin:1px 0 3px}
+.leyenda span{font-size:13.5px;color:#3d5686}
+.vistas{right:14px;top:14px;display:flex;gap:6px;padding:6px;border-radius:999px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}
+.vistas button,.seg button{border:0;border-radius:999px;background:transparent;padding:7px 13px;font-weight:650;font-size:13px;color:var(--suave)}
+.vistas button:hover,.seg button:hover{color:var(--navy)}
+.vistas button.on,.seg button[aria-checked=true]{background:#fff;color:var(--navy);box-shadow:0 4px 12px rgba(31,55,105,.14)}
+.pista{left:50%;transform:translateX(-50%);bottom:84px;font-size:12px;color:var(--suave);background:rgba(255,255,255,.6);padding:4px 12px;border-radius:999px;pointer-events:none;white-space:nowrap}
+.barra{left:14px;right:14px;bottom:14px;padding:10px 12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-radius:26px}
+.grupo{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.grupo>label{font-size:12px;font-weight:700;color:var(--suave);text-transform:uppercase;letter-spacing:.6px}
+.seg{display:flex;gap:3px;padding:4px;border-radius:999px;background:rgba(255,255,255,.55);border:var(--borde)}
+.seg button:disabled{opacity:.5;cursor:not-allowed}
+.acciones{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.boton{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:10px 18px;font-weight:700;font-size:14px;color:#fff;
+  background:linear-gradient(180deg,var(--azul-2),var(--azul) 55%,#1f84ec);box-shadow:0 8px 20px rgba(43,155,255,.35),inset 0 1px 0 rgba(255,255,255,.55)}
+.boton.suave{background:var(--vidrio-2);color:var(--navy);border:var(--borde);box-shadow:0 4px 12px rgba(31,55,105,.1),inset 0 1px 0 #fff}
+.boton:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.boton:not(:disabled):active{transform:translateY(1px)}
+
+/* ---------- información ---------- */
+.info{display:grid;grid-template-columns:1.1fr 1fr;gap:16px}
+.panel{border-radius:28px;padding:20px 22px}
+.panel h2{margin:0 0 12px;font-size:18px;color:var(--navy);letter-spacing:-.2px}
+.pasos{list-style:none;margin:0;padding:0;display:grid;gap:8px;counter-reset:p}
+.pasos li{counter-increment:p;position:relative;padding:11px 14px 11px 54px;border-radius:18px;background:rgba(255,255,255,.5);border:var(--borde);transition:background .25s,box-shadow .25s}
+.pasos li::before{content:counter(p);position:absolute;left:12px;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:#e3ebf8;color:var(--suave)}
+.pasos li b{display:block;color:var(--navy)}
+.pasos li span{font-size:13.5px;color:var(--suave)}
+.pasos li.activo{background:#fff;box-shadow:0 10px 24px rgba(43,155,255,.22);outline:2px solid var(--azul)}
+.pasos li.activo::before{background:linear-gradient(180deg,var(--azul-2),var(--azul));color:#fff}
+.pasos li.hecho::before{content:"✓";background:var(--ok);color:#fff}
+.estado-fila{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.est-chip{padding:6px 14px;border-radius:999px;font-weight:700;font-size:13px;background:#e9eef7;color:#5f6f8a}
+.est-chip.warn{background:#fff0d6;color:#a76200}.est-chip.ok{background:#dcf3e8;color:#14724a}.est-chip.bad{background:#fde3e0;color:#b42e25}
+.log{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:300px;overflow:auto}
+.log li{padding:9px 12px;border-radius:14px;background:rgba(255,255,255,.55);border:var(--borde);font-size:13.5px;display:grid;grid-template-columns:auto 1fr;gap:2px 10px}
+.log time{font-variant-numeric:tabular-nums;color:var(--suave);font-size:12px;grid-row:span 2;align-self:center}
+.log b{color:var(--navy);font-size:12.5px}
+.log .vacio{display:block;padding:14px;background:transparent;border:0;color:var(--suave)}
+.reglas{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.regla{padding:16px 18px;border-radius:22px}
+.regla b{display:block;color:var(--navy);margin-bottom:4px}
+.regla span{font-size:13.5px;color:var(--suave)}
+.nota{font-size:12.5px;color:var(--suave);text-align:center;padding:2px 8px 18px}
+
+@media (max-width:1000px){
+  .info{grid-template-columns:1fr}
+  .reglas{grid-template-columns:1fr 1fr}
+  .acciones{margin-left:0}
+}
+@media (max-width:640px){
+  .escena{height:600px}
+  .pista{display:none}
+  .reglas{grid-template-columns:1fr}
+  .leyenda{max-width:calc(100% - 28px)}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<div class="pagina">
+  <header class="cab">
+    <div>
+      <h1>Así viaja un documento en Expedientes Digitales</h1>
+      <p>Simulación en 3D del flujo real del sistema: del portal del empleado a la aprobación de Talento Humano. Gira la escena arrastrando y elige qué pasa con el archivo.</p>
+    </div>
+    <span class="etiqueta vidrio">Datos de ejemplo · HDD-0001</span>
+  </header>
+
+  <section class="escena" id="escena" tabindex="0" aria-label="Escena 3D. Arrastra para girar, usa las flechas para rotar y + o - para acercar.">
+    <div class="mundo" id="mundo"></div>
+    <div class="sup leyenda vidrio" aria-live="polite">
+      <small id="cap-n">Listo para simular</small>
+      <b id="cap-t">Elige el archivo y el resultado</b>
+      <span id="cap-d">Pulsa «Simular todo» para ver el recorrido completo, o avanza paso a paso con «Siguiente paso».</span>
+    </div>
+    <div class="sup vistas vidrio" role="group" aria-label="Cámara">
+      <button type="button" data-vista="general" class="on">General</button>
+      <button type="button" data-vista="superior">Superior</button>
+      <button type="button" data-vista="lateral">Lateral</button>
+      <button type="button" id="zmas" aria-label="Acercar">+</button>
+      <button type="button" id="zmenos" aria-label="Alejar">−</button>
+      <button type="button" id="seguir" aria-pressed="false">Seguir documento</button>
+    </div>
+    <div class="sup pista">Arrastra para girar · + / − para acercar</div>
+    <div class="sup barra vidrio">
+      <div class="grupo"><label id="l-tipo">Archivo</label>
+        <div class="seg" role="radiogroup" aria-labelledby="l-tipo" id="seg-tipo">
+          <button type="button" role="radio" aria-checked="true" data-v="pdf">PDF</button>
+          <button type="button" role="radio" aria-checked="false" data-v="word">Word</button>
+        </div></div>
+      <div class="grupo"><label id="l-res">RRHH</label>
+        <div class="seg" role="radiogroup" aria-labelledby="l-res" id="seg-res">
+          <button type="button" role="radio" aria-checked="true" data-v="aprobar">Aprueba</button>
+          <button type="button" role="radio" aria-checked="false" data-v="rechazar">Rechaza</button>
+        </div></div>
+      <div class="acciones">
+        <button type="button" class="boton" id="b-todo">▶ Simular todo</button>
+        <button type="button" class="boton suave" id="b-sig">Siguiente paso</button>
+        <button type="button" class="boton suave" id="b-lib" disabled>Generar expediente</button>
+        <button type="button" class="boton suave" id="b-reset">Reiniciar</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="info">
+    <div class="panel vidrio">
+      <h2>El recorrido, paso a paso</h2>
+      <ol class="pasos" id="pasos">
+        <li><b>El empleado sube el documento</b><span>Elige el tipo de documento y arrastra su archivo. El sistema comprueba el contenido real del archivo (no solo la extensión), que no tenga macros y que pese menos de 1 GB.</span></li>
+        <li><b>Espera en una carpeta privada</b><span>El archivo se guarda en una carpeta del servidor sin dirección pública y con nombre aleatorio. Todavía no es parte del expediente y el estado pasa a «En revisión».</span></li>
+        <li><b>Talento Humano revisa</b><span id="t3">RRHH abre el PDF en una ventana flotante, sin descargarlo.</span></li>
+        <li><b>RRHH decide</b><span id="t4">Aprobar: el archivo pasa a la base de datos como versión nueva y se borra el temporal.</span></li>
+      </ol>
+    </div>
+    <div class="panel vidrio">
+      <h2>Estado del documento e historial</h2>
+      <div class="estado-fila"><span>Estado que ve el empleado:</span><span class="est-chip" id="est-ext">Sin subir</span><span class="est-chip" id="est-ver" hidden>v1</span></div>
+      <ol class="log" id="log" aria-live="polite"><li class="vacio">El historial se llena a medida que avanza la simulación.</li></ol>
+    </div>
+  </section>
+
+  <section class="reglas" aria-label="Garantías del sistema">
+    <div class="regla vidrio"><b>Nada entra sin aprobación</b><span>Todo archivo espera en la carpeta privada hasta que RRHH lo aprueba.</span></div>
+    <div class="regla vidrio"><b>Nada se sobrescribe</b><span>Cada versión aprobada se conserva; reemplazar exige que RRHH lo habilite.</span></div>
+    <div class="regla vidrio"><b>Todo queda en el historial</b><span>Quién, cuándo y qué cambió, con el valor anterior y el nuevo.</span></div>
+    <div class="regla vidrio"><b>PDF y Word</b><span>Los PDF se ven en pantalla; los Word se descargan y no entran al PDF consolidado.</span></div>
+  </section>
+  <p class="nota">Simulación ilustrativa del funcionamiento del sistema, con datos de ejemplo. No contiene información real del personal.</p>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var $=function(s,c){return (c||document).querySelector(s)}, $$=function(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s))};
+  var RM=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function T(ms){return RM?Math.min(ms,200):ms}
+  function wait(ms){return new Promise(function(r){setTimeout(r,T(ms))})}
+  function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+  function eio(k){return k<.5?4*k*k*k:1-Math.pow(-2*k+2,3)/2}
+
+  var GY=170;                                   // altura del suelo en la escena
+  var POS={emp:[-540,20],car:[-190,-90],rrhh:[170,20],bd:[520,-70],pap:[-300,250]};
+  var mundo=$('#mundo'), escena=$('#escena');
+
+  /* ---------- construcción de piezas ---------- */
+  function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e}
+  function caja(w,h,d,cls){
+    var c=el('div','caja '+cls); c.style.width=w+'px'; c.style.height=h+'px';
+    var defs={f:[w,h,0,0,'translateZ('+d/2+'px)'],b:[w,h,0,0,'translateZ('+(-d/2)+'px) rotateY(180deg)'],
+      r:[d,h,(w-d)/2,0,'rotateY(90deg) translateZ('+w/2+'px)'],l:[d,h,(w-d)/2,0,'rotateY(-90deg) translateZ('+w/2+'px)'],
+      t:[w,d,0,(h-d)/2,'rotateX(90deg) translateZ('+h/2+'px)'],u:[w,d,0,(h-d)/2,'rotateX(-90deg) translateZ('+h/2+'px)']};
+    var caras={};
+    Object.keys(defs).forEach(function(k){var a=defs[k],i=el('i','c-'+k);i.style.width=a[0]+'px';i.style.height=a[1]+'px';i.style.left=a[2]+'px';i.style.top=a[3]+'px';i.style.transform=a[4];c.appendChild(i);caras[k]=i;});
+    return {el:c,caras:caras};
+  }
+  function estacion(clave){var g=el('div','est');g.style.transform='translate3d('+POS[clave][0]+'px,'+GY+'px,'+POS[clave][1]+'px)';mundo.appendChild(g);return g}
+  function rotulo(g,alto,titulo,sub){var a=el('div','ancla');a.style.top=(-alto)+'px';a.appendChild(el('div','rotulo',titulo+(sub?'<small>'+sub+'</small>':'')));g.appendChild(a)}
+  function colocar(c,left,top){c.el.style.left=left+'px';c.el.style.top=top+'px';return c}
+
+  // suelo, marcas y caminos
+  
+  Object.keys(POS).forEach(function(k){var m=el('div','marca');m.style.transform='translate3d('+POS[k][0]+'px,'+(GY-1)+'px,'+POS[k][1]+'px) rotateX(90deg)';mundo.appendChild(m)});
+  function camino(a,b,mal){
+    var dx=POS[b][0]-POS[a][0],dz=POS[b][1]-POS[a][1],len=Math.sqrt(dx*dx+dz*dz),th=Math.atan2(dz,dx)*180/Math.PI;
+    var c=el('div','camino'+(mal?' mal':''));c.style.width=len+'px';c.style.left=(-len/2)+'px';c.style.top='-3px';
+    c.style.transform='translate3d('+((POS[a][0]+POS[b][0])/2)+'px,'+(GY-2)+'px,'+((POS[a][1]+POS[b][1])/2)+'px) rotateY('+(-th)+'deg) rotateX(90deg)';mundo.appendChild(c);
+  }
+  camino('emp','car');camino('car','rrhh');camino('rrhh','bd');camino('rrhh','pap',true);camino('pap','emp',true);
+
+  // portal del empleado
+  var gE=estacion('emp');
+  gE.appendChild(colocar(caja(180,8,100,'placa'),-90,-8).el);
+  gE.appendChild(colocar(caja(36,34,14,'placa'),-18,-42).el);
+  var pe=caja(320,210,12,'pantalla');gE.appendChild(colocar(pe,-160,-252).el);
+  pe.caras.f.innerHTML='<div class="ui"><div class="ui-cab"><b>Mi expediente</b><span>HDD-0001</span></div>'+
+    '<div class="ui-fila"><b>Curriculum vitae</b><span class="chip" id="e-chip">Sin subir</span></div><div id="e-cuerpo"></div></div>';
+  rotulo(gE,312,'Portal del empleado','Sube y consulta sus documentos');
+
+  // carpeta privada
+  var gC=estacion('car'); gC.id='g-car';
+  var carp=caja(176,94,124,'carpeta');gC.appendChild(colocar(carp,-88,-94).el);
+  carp.caras.f.innerHTML='<div class="cara-carpeta"><span>pendientes/ · privada</span><code id="f-nombre">vacía</code></div>';
+  carp.caras.t.innerHTML='<div class="cara-carpeta" style="font-size:12px">Sin dirección pública</div>';
+  rotulo(gC,150,'Carpeta privada del servidor','Archivos pendientes');
+
+  // panel de RRHH
+  var gR=estacion('rrhh');
+  gR.appendChild(colocar(caja(200,8,100,'placa'),-100,-8).el);
+  gR.appendChild(colocar(caja(36,34,14,'placa'),-18,-42).el);
+  var pr=caja(340,226,12,'pantalla');gR.appendChild(colocar(pr,-170,-268).el);
+  pr.caras.f.innerHTML='<div class="ui"><div class="ui-cab"><b>Camila Herrera · Documentos</b><span>RRHH</span></div>'+
+    '<div class="ui-fila"><b>Por revisar</b><span class="chip azul" id="r-n">0</span></div><div id="r-cuerpo"></div></div>';
+  rotulo(gR,328,'Panel de Talento Humano','Revisa, aprueba o rechaza');
+
+  // base de datos (cilindro)
+  var gB=estacion('bd'); gB.className+=' bd'; gB.id='g-bd';
+  for(var i=0;i<26;i++){var d=el('div','disco'+(i%5===4?' sep':''));d.style.transform='translateY('+(-(i*6)-3)+'px) rotateX(90deg)';gB.appendChild(d)}
+  rotulo(gB,196,'Base de datos','Documentos aprobados: <span id="bd-n">0</span>');
+
+  // papelera (rechazos)
+  var gP=estacion('pap');
+  var pap=caja(104,86,104,'papelera');gP.appendChild(colocar(pap,-52,-86).el);
+  pap.caras.f.innerHTML='<div class="cara-pap"><span>Se elimina</span></div>';
+  rotulo(gP,130,'Archivo eliminado','Si RRHH rechaza');
+
+  // documento que viaja
+  var docg=el('div','est');docg.style.left='0';docg.style.top='0';mundo.appendChild(docg);
+  var papel=caja(72,94,5,'papel');docg.appendChild(colocar(papel,-36,-47).el);
+  var docLab=el('div','ancla');docLab.style.top='-62px';var docLabI=el('div','rotulo nombre-doc','');docLab.appendChild(docLabI);docg.appendChild(docLab);
+  var sombra=el('div','sombra');mundo.appendChild(sombra);
+
+  // libro del expediente consolidado
+  var gL=el('div','est');gL.id='g-libro';gL.style.opacity='0';gL.style.transition='transform 1.1s cubic-bezier(.2,.8,.2,1),opacity .6s';mundo.appendChild(gL);
+  var libro=caja(112,144,30,'libro');gL.appendChild(colocar(libro,-56,-72).el);
+  libro.caras.f.innerHTML='<div class="libro-tapa">Expediente<br>HDD-0001</div>';
+  var libLab=el('div','ancla');libLab.style.top='-96px';var libLabI=el('div','rotulo','');libLab.appendChild(libLabI);gL.appendChild(libLab);
+  function libroPos(arriba){return 'translate3d('+POS.bd[0]+'px,'+(GY-(arriba?290:150))+'px,'+POS.bd[1]+'px) rotateY('+(arriba?25:0)+'deg) scale('+(arriba?1:.2)+')'}
+  gL.style.transform=libroPos(false);
+
+  // mensaje de rechazo
+  var gM=el('div','est');gM.style.opacity='0';mundo.appendChild(gM);
+  var msg=caja(54,38,8,'msg');gM.appendChild(colocar(msg,-27,-19).el);msg.caras.f.innerHTML='<div class="cara-pap" style="color:#fff;font-size:16px">!</div>';
+
+  /* ---------- cámara ---------- */
+  var cam={rx:22,ry:-14,z:1,fit:1,x:0,y:0,seguir:false};
+  var vistas={general:{rx:22,ry:-14},superior:{rx:66,ry:0},lateral:{rx:10,ry:-62}};
+  function ajusta(){cam.fit=clamp(Math.min(escena.clientWidth/1500,escena.clientHeight/600),.28,1.3)}
+  function pintaCam(){
+    mundo.style.setProperty('--rx',cam.rx+'deg');mundo.style.setProperty('--ry',cam.ry+'deg');
+    mundo.style.transform='translate3d('+cam.x+'px,'+cam.y+'px,0) scale('+(cam.fit*cam.z)+') rotateX('+cam.rx+'deg) rotateY('+cam.ry+'deg)';
+  }
+  var objetivo=null;
+  function camA(o,ms){var a={rx:cam.rx,ry:cam.ry,z:cam.z},t0=performance.now(),dur=T(ms||800);objetivo={a:a,o:o,t0:t0,dur:dur};}
+  function marcaVista(n){$$('[data-vista]').forEach(function(b){b.classList.toggle('on',b.dataset.vista===n)})}
+  $$('[data-vista]').forEach(function(b){b.addEventListener('click',function(){var v=vistas[b.dataset.vista];camA({rx:v.rx,ry:v.ry},900);marcaVista(b.dataset.vista)})});
+  $('#zmas').addEventListener('click',function(){camA({z:clamp(cam.z*1.25,.5,2.6)},300)});
+  $('#zmenos').addEventListener('click',function(){camA({z:clamp(cam.z/1.25,.5,2.6)},300)});
+  $('#seguir').addEventListener('click',function(){ponSeguir(!cam.seguir)});
+  function ponSeguir(v){cam.seguir=v;$('#seguir').setAttribute('aria-pressed',v?'true':'false');$('#seguir').classList.toggle('on',v);if(v)camA({z:1.9},700);else{camA({z:1},700);cam.x=0;cam.y=0}}
+
+  var arr=null;
+  escena.addEventListener('pointerdown',function(e){if(e.target.closest('.sup'))return;arr={x:e.clientX,y:e.clientY};escena.classList.add('arrastra');try{escena.setPointerCapture(e.pointerId)}catch(_){}});
+  escena.addEventListener('pointermove',function(e){if(!arr)return;objetivo=null;cam.ry+=(e.clientX-arr.x)*.4;cam.rx=clamp(cam.rx-(e.clientY-arr.y)*.3,0,85);arr={x:e.clientX,y:e.clientY};marcaVista('')});
+  function suelta(){arr=null;escena.classList.remove('arrastra')}
+  escena.addEventListener('pointerup',suelta);escena.addEventListener('pointercancel',suelta);
+  escena.addEventListener('keydown',function(e){
+    if(e.key==='ArrowLeft')cam.ry-=6;else if(e.key==='ArrowRight')cam.ry+=6;else if(e.key==='ArrowUp')cam.rx=clamp(cam.rx+4,0,85);else if(e.key==='ArrowDown')cam.rx=clamp(cam.rx-4,0,85);
+    else if(e.key==='+'||e.key==='=')cam.z=clamp(cam.z*1.1,.5,2.6);else if(e.key==='-')cam.z=clamp(cam.z/1.1,.5,2.6);else return;e.preventDefault();
+  });
+  escena.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();cam.z=clamp(cam.z*Math.exp(-e.deltaY*.002),.5,2.6)},{passive:false});
+  window.addEventListener('resize',ajusta);ajusta();
+
+  /* ---------- documento ---------- */
+  var D={x:POS.emp[0],y:GY-62,z:POS.emp[1]+110,s:1,ry:-14,op:1,bob:0};
+  var mov=false;
+  function pintaDoc(){
+    var y=D.y+(mov||RM?0:D.bob);
+    docg.style.transform='translate3d('+D.x+'px,'+y+'px,'+D.z+'px) rotateY('+D.ry+'deg) scale('+D.s+')';docg.style.opacity=D.op;
+    var alto=clamp((GY-D.y)/300,0,1);
+    sombra.style.transform='translate3d('+D.x+'px,'+(GY-1)+'px,'+D.z+'px) rotateX(90deg) scale('+(D.s*(1-alto*.5))+')';sombra.style.opacity=D.op*(1-alto*.6);
+  }
+  function viaje(to,ms,arco){
+    return new Promise(function(res){
+      var a={x:D.x,y:D.y,z:D.z,s:D.s,ry:D.ry,op:D.op},t0=performance.now(),dur=T(ms);mov=true;
+      (function f(n){var k=clamp((n-t0)/dur,0,1),e=eio(k);
+        ['x','y','z','s','ry','op'].forEach(function(p){if(to[p]!=null)D[p]=a[p]+(to[p]-a[p])*e});
+        D.y-=Math.sin(Math.PI*k)*(arco||0);pintaDoc();
+        if(k<1)requestAnimationFrame(f);else{mov=false;res()}})(t0);
+    });
+  }
+  function aire(clave,h,dz){return {x:POS[clave][0],y:GY-h,z:POS[clave][1]+(dz||0)}}
+
+  // bucle: cámara, flotación y seguimiento
+  var t00=performance.now();
+  (function bucle(n){
+    D.bob=Math.sin((n-t00)/420)*5;
+    if(objetivo){var k=clamp((n-objetivo.t0)/objetivo.dur,0,1),e=eio(k);['rx','ry','z'].forEach(function(p){if(objetivo.o[p]!=null)cam[p]=objetivo.a[p]+(objetivo.o[p]-objetivo.a[p])*e});if(k>=1)objetivo=null}
+    if(cam.seguir){var s=cam.fit*cam.z,r=cam.ry*Math.PI/180;var tx=-(D.x*Math.cos(r)+D.z*Math.sin(r))*s,ty=-(GY-D.y-40)*s*.3;cam.x+=(tx-cam.x)*.08;cam.y+=(ty-cam.y)*.08}
+    pintaCam();pintaDoc();requestAnimationFrame(bucle);
+  })(t00);
+
+  /* ---------- estado de la simulación ---------- */
+  var S={tipo:'pdf',res:'aprobar',paso:0,ocupado:false,aprobados:0,fin:false,libro:false,hex:''};
+  var MOTIVO='El documento está borroso. Súbelo de nuevo escaneado a color.';
+  function nombre(){return S.tipo==='pdf'?'CV_Camila_Herrera.pdf':'CV_Camila_Herrera.docx'}
+  function peso(){return S.tipo==='pdf'?'240 KB':'318 KB'}
+  function pintaTipo(){
+    var pdf=S.tipo==='pdf';papel.el.style.setProperty('--tipo',pdf?'#c8372d':'#1d5fd1');
+    papel.caras.f.innerHTML='<div class="papel-cab">'+(pdf?'PDF':'DOCX')+'</div><div class="papel-lin"><i></i><i></i><i></i><i></i><i></i></div>';
+    papel.caras.b.innerHTML=papel.caras.f.innerHTML;docLabI.textContent=nombre();
+    $('#t3').textContent=pdf?'RRHH abre el PDF en una ventana flotante, sin descargarlo.':'Los Word no tienen vista previa: RRHH lo descarga para abrirlo.';
+  }
+  function hora(){var d=new Date();return [d.getHours(),d.getMinutes(),d.getSeconds()].map(function(v){return String(v).padStart(2,'0')}).join(':')}
+  function log(actor,texto){
+    var ol=$('#log');var v=$('.vacio',ol);if(v)v.remove();
+    var li=el('li','','<time>'+hora()+'</time><b>'+actor+'</b><span>'+texto+'</span>');ol.insertBefore(li,ol.firstChild);
+  }
+  function leyenda(n,t,d){$('#cap-n').textContent=n;$('#cap-t').textContent=t;$('#cap-d').textContent=d}
+  function marcaPasos(){$$('#pasos li').forEach(function(li,i){li.classList.toggle('hecho',i<S.paso);li.classList.toggle('activo',S.ocupado&&i===S.paso)})}
+  function estadoExt(txt,cls,ver){var c=$('#est-ext');c.textContent=txt;c.className='est-chip '+(cls||'');var v=$('#est-ver');v.hidden=!ver;if(ver)v.className='est-chip ok'}
+
+  // interfaces de las pantallas
+  function uiEmp(est,extra){
+    var chip=$('#e-chip'),c=$('#e-cuerpo');
+    if(est==='sin'){chip.textContent='Sin subir';chip.className='chip';
+      c.innerHTML='<div class="zona"><b>Arrastra el archivo aquí</b><small>'+nombre()+' · '+peso()+'</small></div><div class="btns"><span class="b pri">Enviar a revisión</span></div>'}
+    if(est==='valida'){chip.textContent='Validando';chip.className='chip azul';
+      c.innerHTML='<div class="zona"><div class="checks"><span id="k1">✓ El contenido real coincide con '+(S.tipo==='pdf'?'un PDF':'un documento Word')+'</span><span id="k2">✓ Sin macros</span><span id="k3">✓ Pesa menos de 1 GB</span></div></div>'}
+    if(est==='rev'){chip.textContent='Pendiente de aprobación';chip.className='chip warn';
+      c.innerHTML='<div class="zona"><b>Enviado a revisión</b><small>'+nombre()+'</small></div><div class="btns"><span class="b">'+(S.tipo==='pdf'?'Ver mi envío':'Descargar mi envío')+'</span></div>'}
+    if(est==='apr'){chip.textContent='Aprobado · Vigente';chip.className='chip ok';
+      c.innerHTML='<div class="zona"><b>Versión v1 aprobada</b><small>Ya es parte del expediente</small></div><div class="btns"><span class="b">'+(S.tipo==='pdf'?'Ver':'Descargar')+'</span><span class="b">Descargar</span></div>'}
+    if(est==='rech'){chip.textContent='Rechazado';chip.className='chip bad';
+      c.innerHTML='<div class="motivo"><b>Motivo de RRHH</b><br>'+MOTIVO+'</div><div class="btns"><span class="b pri pulsa">Subir de nuevo</span></div>'}
+  }
+  function uiRrhh(est){
+    var n=$('#r-n'),c=$('#r-cuerpo');
+    if(est==='vacio'){n.textContent='0';c.innerHTML='<div class="vacio">Sin envíos pendientes</div>'}
+    if(est==='pend'){n.textContent='1';
+      c.innerHTML='<div class="tarjeta-ui"><b>Curriculum vitae</b><br><span style="color:#62718f">'+nombre()+' · '+peso()+'</span><div class="btns">'+
+        '<span class="b" id="r-ver">'+(S.tipo==='pdf'?'Ver':'Descargar')+'</span><span class="b pri" id="r-apr">Aprobar</span><span class="b neg" id="r-rec">Rechazar</span></div></div><div id="r-ext"></div>'}
+    if(est==='ver'){$('#r-ver').classList.add('pulsa');
+      $('#r-ext').innerHTML=S.tipo==='pdf'?'<div class="prev"><b style="font-size:11px">Vista previa del PDF</b><i></i><i></i><i style="width:70%"></i><i></i></div>':'<div class="prev"><b style="font-size:11px">Se descargó '+nombre()+'</b><i style="width:60%"></i></div>'}
+    if(est==='apr'){$('#r-ver').classList.remove('pulsa');$('#r-apr').classList.add('pulsa')}
+    if(est==='rec'){$('#r-ver').classList.remove('pulsa');$('#r-rec').classList.add('pulsa');$('#r-ext').innerHTML='<div class="motivo"><b>Motivo del rechazo</b><br>'+MOTIVO+'</div>'}
+    if(est==='listoA'){n.textContent='0';c.innerHTML='<div class="vacio"><span class="chip ok">Aprobado</span><br>Versión v1 guardada</div>'}
+    if(est==='listoR'){n.textContent='0';c.innerHTML='<div class="vacio"><span class="chip bad">Rechazado</span><br>Archivo eliminado</div>'}
+  }
+  function azar(){var s='',h='0123456789abcdef';for(var i=0;i<32;i++)s+=h[Math.floor(Math.random()*16)];return s.slice(0,6)+'…'+s.slice(-4)}
+  function pulso(g,cls,ms){g.classList.add(cls);setTimeout(function(){g.classList.remove(cls)},T(ms))}
+
+  /* ---------- los cuatro pasos ---------- */
+  async function paso1(){
+    S.paso=0;S.ocupado=true;marcaPasos(1);
+    leyenda('Paso 1 de 4','El empleado sube el documento','El sistema valida el archivo antes de aceptarlo: contenido real, sin macros y menos de 1 GB.');
+    uiEmp('valida');
+    await viaje({x:POS.emp[0],y:GY-150,z:POS.emp[1]+70,s:.85,ry:0},900,30);
+    var ids=['k1','k2','k3'];for(var i=0;i<3;i++){await wait(550);var k=$('#'+ids[i]);if(k)k.classList.add('on')}
+    await wait(500);uiEmp('rev');estadoExt('Pendiente de aprobación','warn');
+    log('HDD-0001','Enviado a revisión · '+nombre()+' ('+peso()+')');
+    S.paso=1;S.ocupado=false;marcaPasos(1);
+  }
+  async function paso2(){
+    S.ocupado=true;marcaPasos(2);
+    leyenda('Paso 2 de 4','Espera en una carpeta privada','El archivo queda guardado en el servidor con nombre aleatorio y sin dirección pública. Aún no es parte del expediente.');
+    await viaje(aire('car',150),1300,110);
+    await viaje({x:POS.car[0],y:GY-52,z:POS.car[1],s:.4,op:0},800);
+    S.hex=azar();$('#f-nombre').textContent=S.hex+(S.tipo==='pdf'?'.pdf':'.docx');pulso(gC,'pulso-car',1400);
+    uiRrhh('pend');
+    log('Sistema','Archivo guardado en la carpeta privada pendientes/ con nombre aleatorio ('+S.hex+')');
+    S.paso=2;S.ocupado=false;marcaPasos(2);
+  }
+  async function paso3(){
+    S.ocupado=true;marcaPasos(3);
+    leyenda('Paso 3 de 4','Talento Humano revisa',S.tipo==='pdf'?'RRHH abre el PDF en una ventana flotante, sin descargarlo.':'Los Word no tienen vista previa: RRHH lo descarga para abrirlo.');
+    D.op=1;
+    await viaje({x:POS.car[0],y:GY-120,z:POS.car[1],s:.6,op:1},500);
+    await viaje(aire('rrhh',140,80),1400,110);
+    uiRrhh('ver');
+    log('RRHH-0001',S.tipo==='pdf'?'Abrió el PDF en la vista previa':'Descargó el Word para revisarlo (sin vista previa)');
+    await wait(900);
+    S.paso=3;S.ocupado=false;marcaPasos(3);
+  }
+  async function paso4(){
+    S.ocupado=true;marcaPasos(4);
+    if(S.res==='aprobar'){
+      leyenda('Paso 4 de 4','RRHH aprueba el documento','El archivo se guarda en la base de datos como versión nueva, se borra el temporal y se actualiza el checklist.');
+      uiRrhh('apr');await wait(900);
+      await viaje(aire('bd',250),1500,140);
+      await viaje({x:POS.bd[0],y:GY-120,z:POS.bd[1],s:.5,op:0},800);
+      gB.classList.add('brilla');S.aprobados++;$('#bd-n').textContent=S.aprobados;
+      $('#f-nombre').textContent='vacía';pulso(gC,'pulso-car',900);
+      uiRrhh('listoA');uiEmp('apr');estadoExt('Aprobado · Vigente','ok',true);
+      log('RRHH-0001','Aprobó '+nombre()+' · versión v1');
+      log('Sistema','Guardó el archivo en la base de datos (en pedazos de 256 KB) y borró el temporal');
+      $('#b-lib').disabled=false;
+    }else{
+      leyenda('Paso 4 de 4','RRHH rechaza el documento','Pide un motivo obligatorio, elimina el archivo y el empleado ve el motivo para volver a subirlo.');
+      uiRrhh('rec');await wait(1200);
+      await viaje(aire('pap',200,0),1400,130);
+      await viaje({x:POS.pap[0],y:GY-40,z:POS.pap[1],s:.6},500);
+      pulso(gP,'pulso-pap',1300);await viaje({op:0,s:.2},500);
+      $('#f-nombre').textContent='vacía';pulso(gC,'pulso-car',900);
+      // mensaje con el motivo hacia el empleado
+      gM.style.opacity='1';gM.style.transform='translate3d('+POS.rrhh[0]+'px,'+(GY-180)+'px,'+POS.rrhh[1]+'px)';
+      await wait(100);gM.style.transition='transform 1.6s cubic-bezier(.4,0,.2,1)';
+      gM.style.transform='translate3d('+POS.emp[0]+'px,'+(GY-190)+'px,'+(POS.emp[1]+60)+'px)';
+      await wait(1700);gM.style.opacity='0';gM.style.transition='';
+      uiRrhh('listoR');uiEmp('rech');estadoExt('Rechazado','bad');
+      log('RRHH-0001','Rechazó '+nombre()+' · motivo: '+MOTIVO);
+      log('Sistema','Eliminó el archivo; el empleado ve el motivo y puede subirlo de nuevo');
+    }
+    S.paso=4;S.ocupado=false;S.fin=true;marcaPasos(4);actualizaBotones();
+    leyenda('Fin del recorrido',S.res==='aprobar'?'El documento ya está en el expediente':'El documento volvió al empleado','Pulsa «Reiniciar» para simular otro caso, por ejemplo con un archivo Word o con un rechazo.');
+  }
+  var pasos=[paso1,paso2,paso3,paso4];
+
+  async function siguiente(){
+    if(S.ocupado||S.fin)return;
+    bloquea(true);
+    await pasos[S.paso]();
+    bloquea(false);
+  }
+  async function todo(){
+    if(S.ocupado||S.fin)return;
+    bloquea(true);
+    while(!S.fin){await pasos[S.paso]();if(!S.fin)await wait(600)}
+    bloquea(false);
+  }
+  function bloquea(v){
+    $$('.seg button').forEach(function(b){b.disabled=v||S.paso>0});
+    $('#b-todo').disabled=v||S.fin;$('#b-sig').disabled=v||S.fin;$('#b-reset').disabled=v;
+    if(v)$('#b-lib').disabled=true;else actualizaBotones();
+  }
+  function actualizaBotones(){
+    $('#b-todo').disabled=S.fin||S.ocupado;$('#b-sig').disabled=S.fin||S.ocupado;
+    $('#b-lib').disabled=!(S.fin&&S.res==='aprobar'&&!S.libro);
+    $$('.seg button').forEach(function(b){b.disabled=S.ocupado||S.paso>0});
+  }
+
+  // expediente consolidado
+  function libroGen(){
+    if(S.libro||S.ocupado)return;S.libro=true;$('#b-lib').disabled=true;
+    var pdf=S.tipo==='pdf';
+    libLabI.innerHTML=pdf?'Expediente_HDD-0001.pdf<small>portada + índice + 1 documento</small>':'Expediente_HDD-0001.pdf<small>portada + índice · Word no incluido</small>';
+    gL.style.opacity='1';gL.style.transform=libroPos(true);
+    leyenda('Expediente consolidado',pdf?'RRHH descarga un solo PDF':'El Word queda fuera del PDF','Un solo PDF con portada, índice y marcadores. Los documentos en Word se listan como «Word, no incluido» y se descargan aparte.');
+    log('RRHH-0001','Generó el expediente consolidado'+(pdf?' (1 documento incluido)':' (1 documento Word no incluido)'));
+  }
+
+  function reinicia(){
+    if(S.ocupado)return;
+    S.paso=0;S.fin=false;S.libro=false;S.aprobados=0;D.x=POS.emp[0];D.y=GY-62;D.z=POS.emp[1]+110;D.s=1;D.ry=-14;D.op=1;
+    gB.classList.remove('brilla');$('#bd-n').textContent='0';$('#f-nombre').textContent='vacía';
+    gL.style.opacity='0';gL.style.transform=libroPos(false);
+    uiEmp('sin');uiRrhh('vacio');estadoExt('Sin subir','');
+    $('#log').innerHTML='<li class="vacio">El historial se llena a medida que avanza la simulación.</li>';
+    leyenda('Listo para simular','Elige el archivo y el resultado','Pulsa «Simular todo» para ver el recorrido completo, o avanza paso a paso con «Siguiente paso».');
+    marcaPasos(0);pintaTipo();actualizaBotones();$('#b-lib').disabled=true;
+  }
+
+  // controles
+  function seg(id,clave){
+    $$('#'+id+' button').forEach(function(b){b.addEventListener('click',function(){
+      if(b.disabled)return;S[clave]=b.dataset.v;
+      $$('#'+id+' button').forEach(function(x){x.setAttribute('aria-checked',x===b?'true':'false')});
+      if(clave==='tipo'){pintaTipo();uiEmp('sin')}
+      $('#t4').textContent=S.res==='aprobar'?'Aprobar: el archivo pasa a la base de datos como versión nueva y se borra el temporal.':'Rechazar: pide un motivo obligatorio, elimina el archivo y el empleado lo ve para volver a subirlo.';
+    })});
+  }
+  seg('seg-tipo','tipo');seg('seg-res','res');
+  $('#b-todo').addEventListener('click',todo);$('#b-sig').addEventListener('click',siguiente);$('#b-lib').addEventListener('click',libroGen);$('#b-reset').addEventListener('click',reinicia);
+
+  // estado inicial
+  pintaTipo();uiEmp('sin');uiRrhh('vacio');marcaPasos(0);pintaCam();pintaDoc();
+  if(window.innerWidth<900)ponSeguir(true);
+})();
+</script>
+</body>
+</html>
