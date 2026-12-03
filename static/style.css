@@ -501,3 +501,7 @@ dialog.vista::backdrop, .dialogo::backdrop { background: rgba(20, 40, 90, .35); 
 @media (prefers-reduced-transparency: reduce) {
   .card, .kpi, .sidebar, .topbar, .login, .selector, .doc, .dialogo, dialog.vista { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* El texto del panel azul va abajo para no cruzarse con el sol, sea cual sea la altura */
+.login-lado { justify-content: flex-end; padding-bottom: 48px; min-height: 420px; }
+.login-lado::before { width: 120px; height: 120px; top: 28px; right: 30px; }
